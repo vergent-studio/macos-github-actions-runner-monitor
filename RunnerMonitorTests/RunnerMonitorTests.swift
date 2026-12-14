@@ -341,6 +341,15 @@ struct RunnerMonitorTests {
         await app.performRefresh()
         #expect(app.runners.first?.status == .idle)
 
+        let planID = UUID().uuidString
+        let jobID = UUID().uuidString
+        try Self.writeListenerLog(in: fixture.runnerDir, file: "Runner_current.log", at: processStart, messages: [
+            "INFO Terminal] WRITE LINE: Listening for Jobs",
+            "INFO JobDispatcher] Job request 1 for plan \(planID) job \(jobID) received."
+        ])
+        let pending = await app.restartRunner(fixture.runnerDir.path)
+        #expect(pending == .skipped("Runner is executing a CI job."))
+
         try Self.writeListenerLog(in: fixture.runnerDir, file: "Runner_current.log", at: processStart, messages: [
             "INFO Terminal] WRITE LINE: Listening for Jobs",
             "INFO Terminal] WRITE LINE: Running job: deploy"
@@ -1809,5 +1818,285 @@ struct RunnerMonitorTests {
 
         let livePlan = ServiceSetupManager().buildSetupPlan(in: liveRoot)
         #expect(livePlan.count == candidates.count)
+    }
+}
+
+extension RunnerMonitorTests {
+    @MainActor
+    @Test("Dashboard attributes a PR job to its Worker repository instead of the runner registration")
+    func dashboardShowsActivePullRequest() async throws {
+        let temp = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let jobID = "9a1dc3f4-94e8-47f2-9059-9d67d742c24e"
+        let (app, _) = try makeJobContextFixture(
+            in: temp,
+            listener: listenerJob(jobID: jobID),
+            workers: [
+                workerJob(jobID: jobID),
+                workerJob(
+                    jobID: "23885cb4-7c53-4e67-a3a0-37511eb3fd64",
+                    loggedAt: "22:36:02",
+                    repository: "another-org/unrelated"
+                )
+            ]
+        )
+
+        await app.performRefresh()
+
+        let runner = try #require(app.runners.first)
+        let job = try #require(runner.currentJob)
+        #expect(runner.status == .busy)
+        #expect(runner.registration?.repositoryDisplayName == "registration-org")
+        #expect(job.jobName == "Build and Test")
+        #expect(job.elapsedDuration(at: Date(timeIntervalSince1970: 1_792_103_850)) == 90)
+        #expect(job.repository == "work-org/project")
+        #expect(job.pullRequestNumber == 71)
+    }
+
+    @MainActor
+    @Test("Dashboard reads the PR number from a pull request target's GitHub event")
+    func dashboardShowsPullRequestTarget() async throws {
+        let temp = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let jobID = "9a1dc3f4-94e8-47f2-9059-9d67d742c24e"
+        let (app, _) = try makeJobContextFixture(
+            in: temp,
+            listener: listenerJob(jobID: jobID),
+            workers: [workerJob(
+                jobID: jobID,
+                eventName: "pull_request_target",
+                ref: "refs/heads/main",
+                eventFields: #",{"k":"event","v":{"t":2,"d":[{"k":"number","v":71.0},{"k":"pull_request","v":{"t":2,"d":[{"k":"number","v":71.0}]}}]}}"#
+            )]
+        )
+
+        await app.performRefresh()
+
+        #expect(app.runners.first?.currentJob?.repository == "work-org/project")
+        #expect(app.runners.first?.currentJob?.pullRequestNumber == 71)
+    }
+
+    @MainActor
+    @Test("A branch or tag job displays its repository without a PR", arguments: ["refs/heads/main", "refs/tags/v1.2.3"])
+    func dashboardShowsRepositoryForPushJob(ref: String) async throws {
+        let temp = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let jobID = "9a1dc3f4-94e8-47f2-9059-9d67d742c24e"
+        let (app, _) = try makeJobContextFixture(
+            in: temp,
+            listener: listenerJob(jobID: jobID),
+            workers: [workerJob(jobID: jobID, eventName: "push", ref: ref)]
+        )
+
+        await app.performRefresh()
+
+        let job = try #require(app.runners.first?.currentJob)
+        #expect(job.repository == "work-org/project")
+        #expect(job.pullRequestNumber == nil)
+    }
+
+    @MainActor
+    @Test("Incomplete Worker data leaves job name and elapsed time visible", arguments: [
+        "missing", "malformed", "mismatched", "invalid repository"
+    ])
+    func dashboardKeepsJobDetailsWithoutContext(workerKind: String) async throws {
+        let temp = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let jobID = "9a1dc3f4-94e8-47f2-9059-9d67d742c24e"
+        let workers: [String]
+        switch workerKind {
+        case "malformed":
+            workers = ["[2026-10-15 22:36:01Z INFO Worker] Job message:\n {not valid json"]
+        case "mismatched":
+            workers = [workerJob(jobID: "23885cb4-7c53-4e67-a3a0-37511eb3fd64")]
+        case "invalid repository":
+            workers = [workerJob(jobID: jobID, repository: "https://github.com/work-org/project")]
+        default:
+            workers = []
+        }
+        let (app, _) = try makeJobContextFixture(in: temp, listener: listenerJob(jobID: jobID), workers: workers)
+
+        await app.performRefresh()
+
+        let job = try #require(app.runners.first?.currentJob)
+        #expect(job.jobName == "Build and Test")
+        #expect(job.elapsedDuration(at: Date(timeIntervalSince1970: 1_792_103_850)) == 90)
+        #expect(job.repository == nil)
+        #expect(job.pullRequestNumber == nil)
+    }
+
+    @MainActor
+    @Test("Dashboard clears the previous PR after completion and a same-name job starts")
+    func dashboardClearsContextBetweenJobs() async throws {
+        let temp = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let jobID = "9a1dc3f4-94e8-47f2-9059-9d67d742c24e"
+        let listener = listenerJob(jobID: jobID)
+        let (app, diag) = try makeJobContextFixture(in: temp, listener: listener, workers: [workerJob(jobID: jobID)])
+        let logURL = diag.appendingPathComponent("Runner_20261015-223000-utc.log")
+
+        await app.performRefresh()
+        #expect(app.runners.first?.currentJob?.pullRequestNumber == 71)
+
+        let completed = listener + "[2026-10-15 22:38:00Z INFO Terminal] WRITE LINE: 2026-10-15 22:38:00Z: Job Build and Test completed with result: Succeeded\n"
+        try completed.write(to: logURL, atomically: true, encoding: .utf8)
+
+        await app.performRefresh()
+        #expect(app.runners.first?.status == .idle)
+        #expect(app.runners.first?.currentJob == nil)
+
+        let next = completed + "[2026-10-15 22:38:10Z INFO Terminal] WRITE LINE: 2026-10-15 22:38:10Z: Running job: Build and Test\n"
+        try next.write(to: logURL, atomically: true, encoding: .utf8)
+
+        await app.performRefresh()
+        let nextJob = try #require(app.runners.first?.currentJob)
+        #expect(nextJob.jobName == "Build and Test")
+        #expect(nextJob.repository == nil)
+        #expect(nextJob.pullRequestNumber == nil)
+    }
+
+    @MainActor
+    @Test("Dashboard does not reuse a matching Worker ID from before a new listener session")
+    func dashboardIgnoresOldWorkerAfterListenerRotation() async throws {
+        let temp = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let jobID = "9a1dc3f4-94e8-47f2-9059-9d67d742c24e"
+        let (app, diag) = try makeJobContextFixture(
+            in: temp,
+            listener: listenerJob(jobID: jobID),
+            workers: [workerJob(jobID: jobID)]
+        )
+
+        await app.performRefresh()
+        #expect(app.runners.first?.currentJob?.pullRequestNumber == 71)
+
+        let rotatedLogURL = diag.appendingPathComponent("Runner_20261015-224000-utc.log")
+        try listenerJob(jobID: jobID, sessionTime: "22:40:00", jobTime: "22:42:00")
+            .write(to: rotatedLogURL, atomically: true, encoding: .utf8)
+
+        await app.performRefresh()
+        let currentJob = try #require(app.runners.first?.currentJob)
+        #expect(currentJob.jobName == "Build and Test")
+        #expect(currentJob.repository == nil)
+        #expect(currentJob.pullRequestNumber == nil)
+    }
+
+    @MainActor
+    @Test("Dashboard clears active metadata when the listener exits and records readiness again")
+    func dashboardClearsJobAfterListenerExit() async throws {
+        let temp = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let jobID = "9a1dc3f4-94e8-47f2-9059-9d67d742c24e"
+        let listener = listenerJob(jobID: jobID)
+        let (app, diag) = try makeJobContextFixture(in: temp, listener: listener, workers: [workerJob(jobID: jobID)])
+
+        await app.performRefresh()
+        #expect(app.runners.first?.currentJob?.pullRequestNumber == 71)
+
+        let replacement = listener + """
+        [2026-10-15 22:38:00Z INFO Terminal] WRITE LINE: Exiting...
+        [2026-10-15 22:40:00Z INFO Terminal] WRITE LINE: 2026-10-15 22:40:00Z: Listening for Jobs
+        """
+        try replacement.write(to: diag.appendingPathComponent("Runner_20261015-223000-utc.log"), atomically: true, encoding: .utf8)
+
+        await app.performRefresh()
+        #expect(app.runners.first?.status == .idle)
+        #expect(app.runners.first?.currentJob == nil)
+    }
+
+    @MainActor
+    @Test("A listener reconnect clears repository attribution while retaining evidence of the running job")
+    func dashboardClearsRepositoryOnListenerReconnect() async throws {
+        let temp = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let jobID = "9a1dc3f4-94e8-47f2-9059-9d67d742c24e"
+        let listener = listenerJob(jobID: jobID)
+        let (app, diag) = try makeJobContextFixture(in: temp, listener: listener, workers: [workerJob(jobID: jobID)])
+
+        await app.performRefresh()
+        #expect(app.runners.first?.currentJob?.pullRequestNumber == 71)
+
+        let reconnect = listener + "[2026-10-15 22:38:00Z INFO BrokerMessageListener] Session created.\n"
+        try reconnect.write(
+            to: diag.appendingPathComponent("Runner_20261015-223000-utc.log"), atomically: true, encoding: .utf8
+        )
+
+        await app.performRefresh()
+        let runner = try #require(app.runners.first)
+        let runningJob = try #require(runner.currentJob)
+        #expect(runner.status == .busy)
+        #expect(runningJob.jobName == "Build and Test")
+        #expect(runningJob.repository == nil)
+        #expect(runningJob.pullRequestNumber == nil)
+    }
+
+    @MainActor
+    private func makeJobContextFixture(
+        in temp: URL,
+        listener: String,
+        workers: [String]
+    ) throws -> (app: AppState, diag: URL) {
+        let root = temp.appendingPathComponent("actions-runners")
+        let launchAgents = temp.appendingPathComponent("LaunchAgents")
+        let fixture = try createRunnerFixture(
+            in: root,
+            gitHubUrl: "https://github.com/registration-org",
+            launchAgentsURL: launchAgents,
+            logsRootURL: temp.appendingPathComponent("Logs"),
+            diagLogs: [("Runner_20261015-223000-utc.log", listener)] + workers.enumerated().map { index, content in
+                ("Worker_20261015-22360\(index)-utc.log", content)
+            }
+        )
+        let suiteName = "RunnerMonitorTests.JobContext.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defaults.set(root.path, forKey: "RunnerMonitor.discoveryRootPath")
+        let app = AppState(
+            userDefaults: defaults,
+            discovery: RunnerDiscovery(launchAgentsDirectoryURL: launchAgents),
+            launchdReader: MockLaunchdStatusReader(defaultSnapshot: LaunchdServiceSnapshot(
+                serviceName: fixture.serviceName, isLoaded: true, pid: 1001, runsCount: 1, stateDescription: "running"
+            )),
+            autoStartLoop: false
+        )
+        defaults.removePersistentDomain(forName: suiteName)
+        return (app, fixture.runnerDir.appendingPathComponent("_diag"))
+    }
+
+    private func listenerJob(
+        jobID: String,
+        sessionTime: String = "22:30:00",
+        jobTime: String = "22:36:00"
+    ) -> String {
+        """
+        [2026-10-15 \(sessionTime)Z INFO Listener] Version: 2.335.0
+        [2026-10-15 \(sessionTime)Z INFO Terminal] WRITE LINE: 2026-10-15 \(sessionTime)Z: Listening for Jobs
+        [2026-10-15 \(jobTime)Z INFO JobDispatcher] Job request 14 for plan 45ebe536-a570-4dde-ad70-8467ea750c81 job \(jobID) received.
+        [2026-10-15 \(jobTime)Z INFO Terminal] WRITE LINE: 2026-10-15 \(jobTime)Z: Running job: Build and Test
+
+        """
+    }
+
+    private func workerJob(
+        jobID: String,
+        loggedAt: String = "22:36:01",
+        repository: String = "work-org/project",
+        eventName: String = "pull_request",
+        ref: String = "refs/pull/71/merge",
+        eventFields: String = ""
+    ) -> String {
+        """
+        [2026-10-15 \(loggedAt)Z INFO Worker] Waiting to receive the job message from the channel.
+        [2026-10-15 \(loggedAt)Z INFO Worker] Job message:
+         {
+          "jobId": "\(jobID)",
+          "contextData": {"github": {"t":2,"d":[
+            {"k":"repository","v":"\(repository)"},
+            {"k":"event_name","v":"\(eventName)"},
+            {"k":"ref","v":"\(ref)"}\(eventFields)
+          ]}}
+        }
+        [2026-10-15 \(loggedAt)Z INFO JobRunner] Job ID \(jobID)
+
+        """
     }
 }
