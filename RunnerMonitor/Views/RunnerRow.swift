@@ -31,7 +31,7 @@ public struct RunnerRow: View {
 
             if let onRestart {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    if isRestarting {
+                    if isRestarting && serviceActionResult == nil {
                         ProgressView()
                             .controlSize(.small)
                         Text("Restarting…")
@@ -54,6 +54,7 @@ public struct RunnerRow: View {
                             .buttonStyle(.borderless)
                             .font(.caption)
                             .accessibilityLabel("Restart \(runner.displayName)")
+                            .disabled(isRestarting)
                     }
                 }
             }

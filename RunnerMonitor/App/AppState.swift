@@ -20,6 +20,7 @@ public final class AppState {
     public var setupPlanItems: [RunnerServiceSetupPlanItem] = []
     public var setupStatusMessage: String?
     public private(set) var serviceActionResults: [String: RunnerServiceActionResult] = [:]
+    public private(set) var isRestartingAll = false
 
     public var serviceActionRunnerIDs: Set<String> {
         Set(reservedServiceActions.keys)
@@ -318,16 +319,51 @@ public final class AppState {
     // MARK: - Service Recovery
 
     @discardableResult
+    public func restartAllRunners() async -> [String: RunnerServiceActionResult] {
+        guard !isRestartingAll, !runners.isEmpty else { return [:] }
+        isRestartingAll = true
+
+        // Own every target before awaiting readiness for the first runner.
+        let rootURL = discoveryRootURL
+        var reservedRunners: [Runner] = []
+        var results: [String: RunnerServiceActionResult] = [:]
+        for runner in runners {
+            if reserveServiceAction(for: runner.id, serviceName: runner.serviceConfig?.serviceName) {
+                reservedRunners.append(runner)
+            } else {
+                serviceActionResults[runner.id] = Self.serviceActionAlreadyInProgress
+                results[runner.id] = Self.serviceActionAlreadyInProgress
+            }
+        }
+        defer {
+            for runner in reservedRunners { releaseServiceAction(for: runner.id) }
+            isRestartingAll = false
+        }
+
+        for runner in reservedRunners {
+            results[runner.id] = await restartReservedRunner(
+                runner.id, serviceName: runner.serviceConfig?.serviceName, in: rootURL
+            )
+        }
+        await performRefresh()
+        return results
+    }
+
+    @discardableResult
     public func restartRunner(_ runnerID: String) async -> RunnerServiceActionResult {
         let serviceName = runners.first(where: { $0.id == runnerID })?.serviceConfig?.serviceName
         guard reserveServiceAction(for: runnerID, serviceName: serviceName) else {
-            return .skipped("A service action is already in progress.")
+            return Self.serviceActionAlreadyInProgress
         }
         defer { releaseServiceAction(for: runnerID) }
         let result = await restartReservedRunner(runnerID, serviceName: serviceName, in: discoveryRootURL)
         await performRefresh()
         return result
     }
+
+    private static let serviceActionAlreadyInProgress = RunnerServiceActionResult.skipped(
+        "A service action is already in progress."
+    )
 
     private var discoveryRootURL: URL {
         URL(fileURLWithPath: (discoveryRootPath as NSString).expandingTildeInPath, isDirectory: true)
