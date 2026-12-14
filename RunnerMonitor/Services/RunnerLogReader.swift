@@ -1,5 +1,5 @@
-import CoreFoundation
 import Foundation
+import CoreFoundation
 
 /// Parsed evidence from a runner's diagnostic and service logs.
 public struct RunnerLogSnapshot: Sendable, Equatable {
