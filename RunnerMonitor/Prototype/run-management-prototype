@@ -1,0 +1,26 @@
+#!/bin/bash
+set -euo pipefail
+prototype_root="$(cd "$(dirname "$0")/../.." && pwd)"
+prototype_build="${TMPDIR:-/tmp}/runner-management-prototype-build"
+prototype_bundle="$prototype_build/Runner Management Prototype.app"
+mkdir -p "$prototype_bundle/Contents/MacOS"
+export RUNNER_MANAGEMENT_GH="$(command -v gh)"
+swiftc -swift-version 6 -parse-as-library \
+  "$prototype_root"/RunnerMonitor/Models/*.swift \
+  "$prototype_root"/RunnerMonitor/Services/*.swift \
+  "$prototype_root"/RunnerMonitor/Setup/*.swift \
+  "$prototype_root"/RunnerMonitor/App/AppState.swift \
+  "$prototype_root"/RunnerMonitor/Prototype/ManagementPrototype.swift \
+  -o "$prototype_bundle/Contents/MacOS/RunnerManagementPrototype"
+cat > "$prototype_bundle/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>RunnerManagementPrototype</string>
+<key>CFBundleIdentifier</key><string>studio.vergent.runner-management-prototype</string>
+<key>CFBundleName</key><string>Runner Management Prototype</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>NSHighResolutionCapable</key><true/>
+</dict></plist>
+PLIST
+open "$prototype_bundle" --args "$RUNNER_MANAGEMENT_GH"
