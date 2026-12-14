@@ -113,6 +113,13 @@ public struct RunnerRow: View {
                             }
                         }
                     }
+                    if let repository = job.repository {
+                        let context = job.pullRequestNumber.map { "\(repository) · PR #\($0)" } ?? repository
+                        Label(context, systemImage: "arrow.triangle.branch")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 } else {
                     Text(runner.statusExplanation)
                         .font(.caption)
@@ -122,7 +129,7 @@ public struct RunnerRow: View {
 
                 HStack(spacing: 12) {
                     if let repo = runner.registration?.repositoryDisplayName {
-                        Label(repo, systemImage: "folder.badge.gearshape")
+                        Label("Registration: \(repo)", systemImage: "folder.badge.gearshape")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -151,7 +158,6 @@ public struct RunnerRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(runner.displayName), status \(runner.status.displayTitle). \(runner.statusExplanation)")
     }
 }
 

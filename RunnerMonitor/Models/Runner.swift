@@ -98,17 +98,23 @@ public struct RunnerJobInfo: Codable, Sendable, Equatable {
     public let startedAt: Date?
     public let completedAt: Date?
     public let result: String?
+    public let repository: String?
+    public let pullRequestNumber: Int?
 
     public init(
         jobName: String,
         startedAt: Date? = nil,
         completedAt: Date? = nil,
-        result: String? = nil
+        result: String? = nil,
+        repository: String? = nil,
+        pullRequestNumber: Int? = nil
     ) {
         self.jobName = jobName
         self.startedAt = startedAt
         self.completedAt = completedAt
         self.result = result
+        self.repository = repository
+        self.pullRequestNumber = pullRequestNumber
     }
 
     public func elapsedDuration(at referenceDate: Date = Date()) -> TimeInterval? {

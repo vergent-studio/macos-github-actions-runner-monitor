@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 
 /// Parsed evidence from a runner's diagnostic and service logs.
@@ -9,6 +10,7 @@ public struct RunnerLogSnapshot: Sendable, Equatable {
     public let isReady: Bool
     public let readyAt: Date?
     public let currentJob: RunnerJobInfo?
+    public let hasPendingJob: Bool
     public let lastCompletedJob: RunnerJobInfo?
     public let sessionExited: Bool
     public let sessionExitedAt: Date?
@@ -32,6 +34,7 @@ public struct RunnerLogSnapshot: Sendable, Equatable {
         isReady: Bool = false,
         readyAt: Date? = nil,
         currentJob: RunnerJobInfo? = nil,
+        hasPendingJob: Bool = false,
         lastCompletedJob: RunnerJobInfo? = nil,
         sessionExited: Bool = false,
         sessionExitedAt: Date? = nil,
@@ -54,6 +57,7 @@ public struct RunnerLogSnapshot: Sendable, Equatable {
         self.isReady = isReady
         self.readyAt = readyAt
         self.currentJob = currentJob
+        self.hasPendingJob = hasPendingJob
         self.lastCompletedJob = lastCompletedJob
         self.sessionExited = sessionExited
         self.sessionExitedAt = sessionExitedAt
@@ -171,7 +175,8 @@ public final class RunnerLogReader: @unchecked Sendable {
             isServiceFatalFailureInStdout: isServiceFatalFailure,
             serviceStdoutFailureMessage: serviceStdoutFailureMessage,
             observedStdoutRestarts: observedStdoutRestarts,
-            logAccessError: accessError
+            logAccessError: accessError,
+            workerLogURLs: candidate.diagnosticLogURLs.filter { $0.lastPathComponent.hasPrefix("Worker_") }
         )
     }
 
@@ -314,12 +319,16 @@ public final class RunnerLogReader: @unchecked Sendable {
         isServiceFatalFailureInStdout: Bool = false,
         serviceStdoutFailureMessage: String? = nil,
         observedStdoutRestarts: Int = 0,
-        logAccessError: String? = nil
+        logAccessError: String? = nil,
+        workerLogURLs: [URL] = []
     ) -> RunnerLogSnapshot {
         var sessionStartedAt: Date?
         var runnerVersion: String?
         var isReady = false
         var readyAt: Date?
+        var pendingJobID: UUID?
+        var hasPendingJob = false
+        var activeJobID: UUID?
         var activeJobName: String?
         var activeJobStartedAt: Date?
         var lastCompletedJob: RunnerJobInfo?
@@ -391,6 +400,13 @@ public final class RunnerLogReader: @unchecked Sendable {
                 sessionExited = false
             }
 
+            if parsed.component == "JobDispatcher",
+               parsed.message.hasPrefix("Job request "), parsed.message.hasSuffix(" received.") {
+                pendingJobID = hasPendingJob ? nil : receivedJobID(from: parsed.message)
+                hasPendingJob = true
+            }
+
+            var terminalExited = false
             // Terminal WRITE LINE markers for jobs and exit
             if parsed.component == "Terminal", parsed.message.hasPrefix("WRITE LINE:") {
                 let writeContent = String(parsed.message.dropFirst("WRITE LINE:".count)).trimmingCharacters(in: .whitespaces)
@@ -400,11 +416,17 @@ public final class RunnerLogReader: @unchecked Sendable {
                     if !jobName.isEmpty {
                         isReady = true
                         sessionExited = false
+                        activeJobID = pendingJobID
+                        pendingJobID = nil
+                        hasPendingJob = false
                         activeJobName = jobName
                         activeJobStartedAt = parsed.timestamp
                     }
                 } else if let jobPrefixRange = writeContent.range(of: ": Job "),
-                          let completedRange = writeContent.range(of: " completed with result: ") {
+                          let completedRange = writeContent.range(
+                            of: " completed with result: ",
+                            range: jobPrefixRange.upperBound..<writeContent.endIndex
+                          ) {
                     let jobName = String(writeContent[jobPrefixRange.upperBound..<completedRange.lowerBound]).trimmingCharacters(in: .whitespaces)
                     let result = String(writeContent[completedRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
                     let started = (activeJobName == jobName) ? activeJobStartedAt : nil
@@ -417,26 +439,44 @@ public final class RunnerLogReader: @unchecked Sendable {
                     lastCompletedJob = completedJob
                     recentJobEvents.append(completedJob)
                     if activeJobName == jobName {
+                        activeJobID = nil
                         activeJobName = nil
                         activeJobStartedAt = nil
                     }
-                } else if writeContent == "Exiting..." {
-                    sessionExited = true
-                    sessionExitedAt = parsed.timestamp
+                } else {
+                    terminalExited = writeContent == "Exiting..."
                 }
             }
 
-            if parsed.component == "Listener" &&
+            let listenerExited = parsed.component == "Listener" &&
                 (parsed.message.contains("Runner execution been cancelled") ||
-                 parsed.message.contains("Runner listener exited")) {
+                 parsed.message.contains("Runner listener exited"))
+            if terminalExited || listenerExited {
                 sessionExited = true
                 sessionExitedAt = parsed.timestamp
+                isReady = false
+                readyAt = nil
+                pendingJobID = nil
+                hasPendingJob = false
+                activeJobID = nil
+                activeJobName = nil
+                activeJobStartedAt = nil
             }
         }
 
         let currentJob: RunnerJobInfo?
         if let activeJobName, !sessionExited {
-            currentJob = RunnerJobInfo(jobName: activeJobName, startedAt: activeJobStartedAt)
+            let context = activeJobID.flatMap { jobID -> WorkerJobContext? in
+                // If a newer listener log could not be read, the selected log may be an older session.
+                guard logAccessError == nil else { return nil }
+                return readWorkerJobContext(jobID: jobID, startedAt: activeJobStartedAt, workerLogURLs: workerLogURLs)
+            }
+            currentJob = RunnerJobInfo(
+                jobName: activeJobName,
+                startedAt: activeJobStartedAt,
+                repository: context?.repository,
+                pullRequestNumber: context?.pullRequestNumber
+            )
         } else {
             currentJob = nil
         }
@@ -449,6 +489,7 @@ public final class RunnerLogReader: @unchecked Sendable {
             isReady: isReady,
             readyAt: readyAt,
             currentJob: currentJob,
+            hasPendingJob: hasPendingJob,
             lastCompletedJob: lastCompletedJob,
             sessionExited: sessionExited,
             sessionExitedAt: sessionExitedAt,
@@ -464,6 +505,99 @@ public final class RunnerLogReader: @unchecked Sendable {
             logAccessError: logAccessError,
             registrationRejectedAt: registrationRejectedAt
         )
+    }
+
+    private static func receivedJobID(from message: String) -> UUID? {
+        let parts = message.split(separator: " ")
+        guard parts.count == 9, UInt64(parts[2]) != nil,
+              parts[3] == "for", parts[4] == "plan", UUID(uuidString: String(parts[5])) != nil,
+              parts[6] == "job" else { return nil }
+        return UUID(uuidString: String(parts[7]))
+    }
+
+    private struct WorkerJobContext {
+        let repository: String
+        let pullRequestNumber: Int?
+    }
+
+    private static func readWorkerJobContext(
+        jobID: UUID,
+        startedAt: Date?,
+        workerLogURLs: [URL]
+    ) -> WorkerJobContext? {
+        guard let startedAt else { return nil }
+        for url in workerLogURLs.prefix(6) {
+            // Worker writes its job message near startup. Keep this read bounded even for long-running jobs.
+            guard let head = try? readHead(of: url, maxBytes: 512 * 1024),
+                  let marker = head.range(of: " INFO Worker] Job message:") else { continue }
+            let lineStart = head[..<marker.lowerBound].lastIndex(of: "\n")
+                .map { head.index(after: $0) } ?? head.startIndex
+            guard let timestamp = parseBracketedDiagnosticLine(String(head[lineStart..<marker.upperBound]))?.timestamp,
+                  timestamp >= startedAt else { continue }
+
+            let body = head[marker.upperBound...]
+            let payloadEnd = body.range(of: "\n[")?.lowerBound ?? body.endIndex
+            guard let message = try? JSONSerialization.jsonObject(with: Data(body[..<payloadEnd].utf8)) as? [String: Any],
+                  let workerID = message["jobId"] as? String,
+                  UUID(uuidString: workerID) == jobID,
+                  let context = message["contextData"] as? [String: Any],
+                  let github = context["github"],
+                  let repository = contextValue("repository", in: github) as? String,
+                  repository.range(of: #"\A[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/(?!\.\.?\z)[A-Za-z0-9._-]{1,100}\z"#, options: .regularExpression) != nil,
+                  SecretRedactor.redact(repository) == repository else { continue }
+
+            return WorkerJobContext(repository: repository, pullRequestNumber: pullRequestNumber(in: github))
+        }
+        return nil
+    }
+
+    private static func contextValue(_ key: String, in context: Any?) -> Any? {
+        // The runner encodes GitHub expression dictionaries as a list of key/value pairs.
+        guard let dictionary = context as? [String: Any] else { return nil }
+        if let entries = dictionary["d"] as? [[String: Any]] {
+            return entries.first { $0["k"] as? String == key }?["v"]
+        }
+        return dictionary[key]
+    }
+
+    private static func pullRequestNumber(in github: Any) -> Int? {
+        let eventName = contextValue("event_name", in: github) as? String
+        let pullRequestEvents: Set<String> = [
+            "pull_request", "pull_request_target", "pull_request_review", "pull_request_review_comment"
+        ]
+        let refNumber = pullRequestNumber(from: contextValue("ref", in: github) as? String)
+        guard let eventName else { return refNumber }
+        guard pullRequestEvents.contains(eventName) else { return nil }
+
+        // Some PR events use the base branch ref, so also check the structured event payload.
+        let event = contextValue("event", in: github)
+        let pullRequest = contextValue("pull_request", in: event)
+        let numbers = [
+            refNumber,
+            positiveInteger(contextValue("number", in: pullRequest)),
+            positiveInteger(contextValue("number", in: event))
+        ].compactMap { $0 }
+        guard let number = numbers.first, numbers.allSatisfy({ $0 == number }) else { return nil }
+        return number
+    }
+
+    private static func positiveInteger(_ value: Any?) -> Int? {
+        guard let number = value as? NSNumber,
+              CFGetTypeID(number) != CFBooleanGetTypeID(),
+              let integer = Int(exactly: number.doubleValue),
+              integer > 0 else { return nil }
+        return integer
+    }
+
+    private static func pullRequestNumber(from ref: String?) -> Int? {
+        guard let ref else { return nil }
+        let parts = ref.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 4,
+              parts[0] == "refs", parts[1] == "pull",
+              parts[3] == "merge" || parts[3] == "head",
+              parts[2].utf8.allSatisfy({ (48...57).contains($0) }),
+              let number = Int(parts[2]), number > 0 else { return nil }
+        return number
     }
 
     public struct StdoutParseResult: Sendable, Equatable {
