@@ -54,6 +54,9 @@ public protocol LaunchdStatusReading: Sendable {
 public protocol LaunchdServiceControlling: LaunchdStatusReading {
     func isDisabled(serviceName: String) throws -> Bool
     func kickstart(serviceName: String, replacingRunningProcess: Bool) throws
+    func enable(serviceName: String) throws
+    func bootout(serviceName: String) throws
+    func bootstrap(plistURL: URL) throws
 }
 
 public extension LaunchdServiceControlling {
@@ -103,6 +106,22 @@ public struct LaunchdStatusReader: LaunchdServiceControlling, Sendable {
             arguments.append("-k")
         }
         arguments.append("\(domain)/\(serviceName)")
+        try runServiceCommand(arguments)
+    }
+
+    public func enable(serviceName: String) throws {
+        try runServiceCommand(["enable", "\(domain)/\(serviceName)"])
+    }
+
+    public func bootout(serviceName: String) throws {
+        try runServiceCommand(["bootout", "\(domain)/\(serviceName)"])
+    }
+
+    public func bootstrap(plistURL: URL) throws {
+        try runServiceCommand(["bootstrap", domain, plistURL.path])
+    }
+
+    private func runServiceCommand(_ arguments: [String]) throws {
         let result = Self.runLaunchctl(arguments: arguments)
         guard result.exitCode == 0 else { throw result.error }
     }

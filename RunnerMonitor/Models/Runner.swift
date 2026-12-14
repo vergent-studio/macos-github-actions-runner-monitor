@@ -58,6 +58,7 @@ public struct RunnerServiceConfig: Codable, Sendable, Equatable {
     public let keepAlive: Bool
     public let throttleInterval: Int?
     public let validationIssues: [String]
+    public let keepAliveIsConditional: Bool?
 
     public init(
         serviceName: String,
@@ -71,7 +72,8 @@ public struct RunnerServiceConfig: Codable, Sendable, Equatable {
         runAtLoad: Bool = false,
         keepAlive: Bool = false,
         throttleInterval: Int? = nil,
-        validationIssues: [String] = []
+        validationIssues: [String] = [],
+        keepAliveIsConditional: Bool? = nil
     ) {
         self.serviceName = serviceName
         self.plistURL = plistURL
@@ -85,10 +87,15 @@ public struct RunnerServiceConfig: Codable, Sendable, Equatable {
         self.keepAlive = keepAlive
         self.throttleInterval = throttleInterval
         self.validationIssues = validationIssues
+        self.keepAliveIsConditional = keepAliveIsConditional
     }
 
     public var isInstalled: Bool {
         isServiceFilePresent && isPlistPresent && validationIssues.isEmpty
+    }
+
+    public var hasAutomaticSupervision: Bool {
+        isInstalled && runAtLoad && keepAlive && keepAliveIsConditional != true && throttleInterval == 30
     }
 }
 

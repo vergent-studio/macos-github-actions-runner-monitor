@@ -234,6 +234,7 @@ public struct RunnerDiscovery: Sendable {
         var programArguments: [String] = []
         var runAtLoad = false
         var keepAlive = false
+        var keepAliveIsConditional: Bool?
         var throttleInterval: Int?
 
         if let plistURL = candidatePlistURL {
@@ -274,6 +275,7 @@ public struct RunnerDiscovery: Sendable {
                         keepAlive = keepAliveBool
                     } else if let keepAliveDict = dict["KeepAlive"] as? [String: Any] {
                         keepAlive = !keepAliveDict.isEmpty
+                        keepAliveIsConditional = true
                     }
                     throttleInterval = dict["ThrottleInterval"] as? Int
                     if plistLabel == nil || plistLabel?.isEmpty == true {
@@ -316,7 +318,8 @@ public struct RunnerDiscovery: Sendable {
             runAtLoad: runAtLoad,
             keepAlive: keepAlive,
             throttleInterval: throttleInterval,
-            validationIssues: validationIssues
+            validationIssues: validationIssues,
+            keepAliveIsConditional: keepAliveIsConditional
         )
     }
 

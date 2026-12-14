@@ -70,9 +70,9 @@ struct RunnerServiceLifecycle: Sendable {
             if let refusal = refusalToInterrupt(service: service, logs: attempt.previousLogs) {
                 return refusal
             }
-            let startedAt = Date()
-            try controller.kickstart(serviceName: config.serviceName, replacingRunningProcess: service.isRunning)
-            return await waitForReadiness(candidate: candidate, attempt: attempt, startedAt: startedAt)
+            return try await activate(candidate: candidate, attempt: attempt) {
+                try controller.kickstart(serviceName: config.serviceName, replacingRunningProcess: service.isRunning)
+            }
         } catch {
             return .failed("Could not start the LaunchAgent. \(SecretRedactor.redact(error.localizedDescription))")
         }
@@ -146,7 +146,17 @@ struct RunnerServiceLifecycle: Sendable {
         )
     }
 
-    func waitForReadiness(
+    func activate(
+        candidate: DiscoveredRunnerCandidate,
+        attempt: Attempt,
+        launch: () throws -> Void
+    ) async throws -> RunnerServiceActionResult {
+        let startedAt = Date()
+        try launch()
+        return await waitForReadiness(candidate: candidate, attempt: attempt, startedAt: startedAt)
+    }
+
+    private func waitForReadiness(
         candidate original: DiscoveredRunnerCandidate, attempt: Attempt, startedAt: Date
     ) async -> RunnerServiceActionResult {
         guard let config = original.serviceConfig else {

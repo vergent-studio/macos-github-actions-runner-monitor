@@ -42,17 +42,45 @@ final class LifecycleLaunchdMock: LaunchdServiceControlling, @unchecked Sendable
     private let lock = NSLock()
     private var snapshots: [String: LaunchdServiceSnapshot]
     private var operations: [Kickstart] = []
+    private var unloadedServices: [String] = []
+    private var loadedPlists: [URL] = []
     let didKickstart: @Sendable (LifecycleLaunchdMock, Kickstart) throws -> Void
+    let didBootstrap: @Sendable (LifecycleLaunchdMock, URL) throws -> Void
 
-    init(
+    convenience init(
         snapshots: [String: LaunchdServiceSnapshot],
         didKickstart: @escaping @Sendable (LifecycleLaunchdMock, Kickstart) throws -> Void = { _, _ in }
     ) {
+        self.init(snapshots: snapshots, didBootstrap: { _, _ in }, didKickstart: didKickstart)
+    }
+
+    init(
+        snapshots: [String: LaunchdServiceSnapshot],
+        didBootstrap: @escaping @Sendable (LifecycleLaunchdMock, URL) throws -> Void,
+        didKickstart: @escaping @Sendable (LifecycleLaunchdMock, Kickstart) throws -> Void = { _, _ in }
+    ) {
         self.snapshots = snapshots
+        self.didBootstrap = didBootstrap
         self.didKickstart = didKickstart
     }
 
     var kickstarts: [Kickstart] { lock.withLock { operations } }
+    var bootouts: [String] { lock.withLock { unloadedServices } }
+    var bootstraps: [URL] { lock.withLock { loadedPlists } }
+
+    func enable(serviceName: String) throws {}
+
+    func bootout(serviceName: String) throws {
+        lock.withLock {
+            unloadedServices.append(serviceName)
+            snapshots[serviceName] = LaunchdServiceSnapshot(serviceName: serviceName, isLoaded: false)
+        }
+    }
+
+    func bootstrap(plistURL: URL) throws {
+        lock.withLock { loadedPlists.append(plistURL) }
+        try didBootstrap(self, plistURL)
+    }
 
     func setStatus(_ snapshot: LaunchdServiceSnapshot) {
         lock.withLock { snapshots[snapshot.serviceName] = snapshot }
@@ -368,12 +396,12 @@ struct RunnerMonitorTests {
         #expect(launchd.kickstarts.isEmpty)
     }
 
-    private func restartFixture(in root: URL) throws -> (runnerDir: URL, serviceName: String, launchAgents: URL) {
+    private func restartFixture(in root: URL) throws -> (runnerDir: URL, serviceName: String, launchAgents: URL, plistURL: URL) {
         let launchAgents = root.appendingPathComponent("LaunchAgents")
         let fixture = try createRunnerFixture(
             in: root, launchAgentsURL: launchAgents, logsRootURL: root.appendingPathComponent("Logs")
         )
-        return (fixture.runnerDir, fixture.serviceName, launchAgents)
+        return (fixture.runnerDir, fixture.serviceName, launchAgents, fixture.plistURL)
     }
 
     @MainActor
@@ -390,7 +418,8 @@ struct RunnerMonitorTests {
             discovery: RunnerDiscovery(launchAgentsDirectoryURL: launchAgents),
             launchdReader: launchd,
             autoStartLoop: false,
-            serviceReadinessTimeout: timeout
+            serviceReadinessTimeout: timeout,
+            setupBackupRootURL: root.appendingPathComponent("Backups")
         )
     }
 
@@ -1052,6 +1081,156 @@ struct RunnerMonitorTests {
         let snap2 = logReader.readSnapshot(for: candidate2)
         #expect(snap2.isReady == true)
         #expect(snap2.currentJob == nil)
+    }
+
+    @Test("Supervision setup recovers a loaded, stopped LaunchAgent and preserves unrelated plist settings")
+    @MainActor
+    func setupRecoversLoadedStoppedRunner() async throws {
+        let temp = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let fixture = try restartFixture(in: temp)
+        let original = try Self.removeSupervisionPolicy(from: fixture.plistURL)
+        let launchd = LifecycleLaunchdMock(snapshots: [
+            fixture.serviceName: LaunchdServiceSnapshot(
+                serviceName: fixture.serviceName, isLoaded: true, lastExitStatus: 0, runsCount: 1
+            )
+        ], didBootstrap: { mock, url in
+            let plist = try Self.readPlist(url)
+            guard plist["KeepAlive"] as? Bool == true,
+                  plist["RunAtLoad"] as? Bool == true,
+                  plist["ThrottleInterval"] as? Int == 30 else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            let processStart = Date()
+            mock.setStatus(LaunchdServiceSnapshot(
+                serviceName: fixture.serviceName, isLoaded: true, pid: 702,
+                processStartedAt: processStart
+            ))
+            try Self.writeListenerLog(in: fixture.runnerDir, file: "Runner_recovery.log", at: processStart, messages: [
+                "INFO MessageListener] Session created."
+            ])
+        })
+        let app = try serviceActionApp(in: temp, launchAgents: fixture.launchAgents, launchd: launchd)
+
+        await app.performRefresh()
+        #expect(app.runners.first?.serviceConfig?.hasAutomaticSupervision == false)
+
+        await app.applyServiceSupervisionSetup()
+
+        #expect(app.setupActionResults[fixture.runnerDir.path] == .activation(.recovered))
+        #expect(app.runners.first?.serviceConfig?.hasAutomaticSupervision == true)
+        #expect(app.runners.first?.status == .idle)
+        #expect(launchd.bootouts == [fixture.serviceName])
+        #expect(launchd.bootstraps.map(\.path) == [fixture.plistURL.path])
+        let updated = try Self.readPlist(fixture.plistURL)
+        #expect(updated["ProgramArguments"] as? [String] == [fixture.runnerDir.appendingPathComponent("runsvc.sh").path, "--fixture"])
+        #expect(updated["Nice"] as? Int == 12)
+        let backup = temp.appendingPathComponent("Backups/\(fixture.serviceName)/\(fixture.plistURL.lastPathComponent)")
+        #expect(try Data(contentsOf: backup) == original)
+        let updatedBytes = try Data(contentsOf: fixture.plistURL)
+
+        await app.applyServiceSupervisionSetup()
+
+        #expect(app.setupActionResults[fixture.runnerDir.path] == .alreadyConfigured)
+        #expect(try Data(contentsOf: fixture.plistURL) == updatedBytes)
+        #expect(try Data(contentsOf: backup) == original)
+        #expect(launchd.bootouts == [fixture.serviceName])
+        #expect(launchd.bootstraps.count == 1)
+        #expect(launchd.kickstarts.isEmpty)
+    }
+
+    @Test("Setup reports a fresh fatal listener failure even when its wrapper exits zero and continues with the remaining runners")
+    @MainActor
+    func setupReportsWrapperExitAndContinues() async throws {
+        let temp = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let launchAgents = temp.appendingPathComponent("LaunchAgents")
+        let logs = temp.appendingPathComponent("Logs")
+        let failure = try createRunnerFixture(
+            in: temp, dirName: "runner-1", agentName: "example-first",
+            launchAgentsURL: launchAgents, logsRootURL: logs
+        )
+        let busy = try createRunnerFixture(
+            in: temp, dirName: "runner-2", agentName: "example-second",
+            launchAgentsURL: launchAgents, logsRootURL: logs
+        )
+        let healthy = try createRunnerFixture(
+            in: temp, dirName: "runner-3", agentName: "example-third",
+            launchAgentsURL: launchAgents, logsRootURL: logs
+        )
+        let stdout = logs.appendingPathComponent("\(failure.serviceName)/stdout.log")
+        try "Runner listener exit with terminated error\n".write(to: stdout, atomically: true, encoding: .utf8)
+        try Self.removeSupervisionPolicy(from: failure.plistURL)
+        let busyPlist = try Self.removeSupervisionPolicy(from: busy.plistURL)
+        let previousStart = Date().addingTimeInterval(-10)
+        try Self.writeListenerLog(in: busy.runnerDir, file: "Runner_current.log", at: previousStart, messages: [
+            "INFO MessageListener] Session created."
+        ])
+        let launchd = LifecycleLaunchdMock(snapshots: [
+            failure.serviceName: LaunchdServiceSnapshot(serviceName: failure.serviceName, isLoaded: true, lastExitStatus: 0, runsCount: 1),
+            busy.serviceName: LaunchdServiceSnapshot(serviceName: busy.serviceName, isLoaded: true, pid: 801, processStartedAt: previousStart),
+            healthy.serviceName: LaunchdServiceSnapshot(serviceName: healthy.serviceName, isLoaded: true, lastExitStatus: 0, runsCount: 1)
+        ], didBootstrap: { mock, url in
+            guard url.lastPathComponent == failure.plistURL.lastPathComponent else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            let output = try FileHandle(forWritingTo: stdout)
+            defer { try? output.close() }
+            try output.seekToEnd()
+            try output.write(contentsOf: Data("Runner listener fail to start: fixture listener rejected startup\n".utf8))
+            mock.setStatus(LaunchdServiceSnapshot(
+                serviceName: failure.serviceName, isLoaded: true, lastExitStatus: 0, runsCount: 2
+            ))
+            try Self.writeListenerLog(in: busy.runnerDir, file: "Runner_current.log", at: previousStart, messages: [
+                "INFO MessageListener] Session created.",
+                "INFO Terminal] WRITE LINE: Running job: integration-tests"
+            ])
+        }, didKickstart: { mock, operation in
+            guard operation.serviceName == healthy.serviceName else { throw CocoaError(.fileReadCorruptFile) }
+            let processStart = Date()
+            mock.setStatus(LaunchdServiceSnapshot(
+                serviceName: healthy.serviceName, isLoaded: true, pid: 802, processStartedAt: processStart
+            ))
+            try Self.writeListenerLog(in: healthy.runnerDir, file: "Runner_recovery.log", at: processStart, messages: [
+                "INFO MessageListener] Session created."
+            ])
+        })
+        let app = try serviceActionApp(in: temp, launchAgents: launchAgents, launchd: launchd)
+
+        await app.performRefresh()
+        #expect(app.runners.first(where: { $0.id == busy.runnerDir.path })?.status == .idle)
+        await app.applyServiceSupervisionSetup()
+
+        #expect(app.setupActionResults[failure.runnerDir.path] == .activation(.failed(
+            "The listener failed to start. Runner listener fail to start: fixture listener rejected startup"
+        )))
+        #expect(app.setupActionResults[busy.runnerDir.path] == .activation(.skipped("Runner is executing a CI job.")))
+        #expect(try Data(contentsOf: busy.plistURL) == busyPlist)
+        #expect(app.setupActionResults[healthy.runnerDir.path] == .activation(.recovered))
+        #expect(app.runners.first(where: { $0.id == failure.runnerDir.path })?.serviceConfig?.hasAutomaticSupervision == true)
+        #expect(launchd.bootouts == [failure.serviceName])
+        #expect(launchd.kickstarts == [
+            LifecycleLaunchdMock.Kickstart(serviceName: healthy.serviceName, replacesRunningProcess: false)
+        ])
+    }
+
+    private static func readPlist(_ url: URL) throws -> [String: Any] {
+        let data = try Data(contentsOf: url)
+        return try #require(PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any])
+    }
+
+    @discardableResult
+    private static func removeSupervisionPolicy(from plistURL: URL) throws -> Data {
+        var plist = try readPlist(plistURL)
+        plist["RunAtLoad"] = false
+        plist.removeValue(forKey: "KeepAlive")
+        plist["ThrottleInterval"] = 10
+        let arguments = try #require(plist["ProgramArguments"] as? [String])
+        plist["ProgramArguments"] = arguments + ["--fixture"]
+        plist["Nice"] = 12
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        try data.write(to: plistURL)
+        return data
     }
 
     // MARK: - 18. Idempotent service setup

@@ -18,7 +18,8 @@ public final class AppState {
     public var lastRefreshedAt: Date?
     public var lastRefreshDurationMs: Double?
     public var setupPlanItems: [RunnerServiceSetupPlanItem] = []
-    public var setupStatusMessage: String?
+    public private(set) var setupActionResults: [String: RunnerServiceSetupResult] = [:]
+    public private(set) var isApplyingSupervisionSetup = false
     public private(set) var serviceActionResults: [String: RunnerServiceActionResult] = [:]
 
     public var serviceActionRunnerIDs: Set<String> {
@@ -119,6 +120,7 @@ public final class AppState {
     private let statusResolver: RunnerStatusResolver
     private let notificationManager: NotificationManager
     private let setupManager: ServiceSetupManager
+    private let setupBackupRootURL: URL
     private let serviceLifecycle: RunnerServiceLifecycle
     private var reservedServiceActions: [String: String] = [:]
 
@@ -144,7 +146,9 @@ public final class AppState {
         statusResolver: RunnerStatusResolver = RunnerStatusResolver(),
         notificationManager: NotificationManager = .shared,
         autoStartLoop: Bool = true,
-        serviceReadinessTimeout: Duration = .seconds(45)
+        serviceReadinessTimeout: Duration = .seconds(45),
+        setupBackupRootURL: URL = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/RunnerMonitor/Backups", isDirectory: true)
     ) {
         self.userDefaults = userDefaults
         self.discovery = discovery
@@ -158,11 +162,13 @@ public final class AppState {
             logReader: logReader,
             readinessTimeout: serviceReadinessTimeout
         )
+        self.setupBackupRootURL = setupBackupRootURL
         self.setupManager = ServiceSetupManager(
             discovery: discovery,
             launchdReader: launchdReader,
             logReader: logReader,
-            statusResolver: statusResolver
+            statusResolver: statusResolver,
+            launchAgentsDirectoryURL: discovery.launchAgentsDirectoryURL
         )
 
         let defaultRoot = FileManager.default.homeDirectoryForCurrentUser
@@ -364,51 +370,52 @@ public final class AppState {
         return result
     }
 
-    // MARK: - Service Supervision Setup (Phase 3)
+    // MARK: - Service Supervision Setup
 
     public func refreshSetupPlan() {
-        let rootURL = URL(fileURLWithPath: (discoveryRootPath as NSString).expandingTildeInPath, isDirectory: true)
-        let setupRef = self.setupManager
+        let rootURL = discoveryRootURL
         Task {
-            let plan = await Task.detached(priority: .userInitiated) {
-                setupRef.buildSetupPlan(in: rootURL)
-            }.value
-            self.setupPlanItems = plan
+            let plan = await buildSetupPlan(in: rootURL)
+            if rootURL == discoveryRootURL && !isApplyingSupervisionSetup {
+                setupPlanItems = plan
+            }
         }
     }
 
-    public func applyServiceSupervisionSetup(startServices: Bool = true) {
-        let rootURL = URL(fileURLWithPath: (discoveryRootPath as NSString).expandingTildeInPath, isDirectory: true)
-        let backupRoot = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/RunnerMonitor/Backups", isDirectory: true)
-        let setupRef = self.setupManager
+    public func applyServiceSupervisionSetup(startServices: Bool = true) async {
+        guard !isApplyingSupervisionSetup else { return }
+        isApplyingSupervisionSetup = true
+        defer { isApplyingSupervisionSetup = false }
+        let rootURL = discoveryRootURL
+        let backupRoot = setupBackupRootURL
+        let setup = setupManager
+        let lifecycle = serviceLifecycle
+        setupActionResults = [:]
+        let plan = await buildSetupPlan(in: rootURL)
+        setupPlanItems = plan
 
-        Task {
-            let message = await Task.detached(priority: .userInitiated) { () -> String in
-                let plan = setupRef.buildSetupPlan(in: rootURL)
-                var appliedCount = 0
-                for item in plan {
-                    do {
-                        _ = try setupRef.applyConfiguration(
-                            for: item,
-                            backupRootURL: backupRoot,
-                            allowStoppingBusyRunner: false,
-                            startOrReloadLaunchdService: startServices
-                        )
-                        if item.action != .skipNotConfigured {
-                            appliedCount += 1
-                        }
-                    } catch {
-                        return "Setup failed for \(item.runnerName): \(error.localizedDescription)"
-                    }
-                }
-                return "Supervision configured for \(appliedCount) runner(s)."
+        for item in plan {
+            guard reserveServiceAction(for: item.id, serviceName: item.serviceName) else {
+                setupActionResults[item.id] = .activation(.skipped("A service action is already in progress."))
+                continue
+            }
+            defer { releaseServiceAction(for: item.id) }
+            setupActionResults[item.id] = await Task.detached(priority: .userInitiated) {
+                await setup.applySetup(
+                    for: item, in: rootURL, backupRootURL: backupRoot, startServices: startServices, lifecycle: lifecycle
+                )
             }.value
-
-            self.setupStatusMessage = message
-            self.refreshSetupPlan()
-            await self.performRefresh()
         }
+
+        setupPlanItems = await buildSetupPlan(in: discoveryRootURL)
+        await performRefresh()
+    }
+
+    private func buildSetupPlan(in rootURL: URL) async -> [RunnerServiceSetupPlanItem] {
+        let setup = setupManager
+        return await Task.detached(priority: .userInitiated) {
+            setup.buildSetupPlan(in: rootURL)
+        }.value
     }
 
     // MARK: - Private Helpers
