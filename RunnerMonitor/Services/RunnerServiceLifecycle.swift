@@ -117,7 +117,7 @@ struct RunnerServiceLifecycle: Sendable {
               !logs.isServiceFatalFailureInStdout else {
             return .skipped("Unable to determine whether the current listener is running a job.")
         }
-        if logs.currentJob != nil {
+        if logs.hasPendingJob || logs.currentJob != nil {
             return .skipped("Runner is executing a CI job.")
         }
         guard logs.isReady else {

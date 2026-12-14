@@ -302,6 +302,15 @@ struct RunnerMonitorTests {
         await app.performRefresh()
         #expect(app.runners.first?.status == .idle)
 
+        let planID = UUID().uuidString
+        let jobID = UUID().uuidString
+        try Self.writeListenerLog(in: fixture.runnerDir, file: "Runner_current.log", at: processStart, messages: [
+            "INFO Terminal] WRITE LINE: Listening for Jobs",
+            "INFO JobDispatcher] Job request 1 for plan \(planID) job \(jobID) received."
+        ])
+        let pending = await app.restartRunner(fixture.runnerDir.path)
+        #expect(pending == .skipped("Runner is executing a CI job."))
+
         try Self.writeListenerLog(in: fixture.runnerDir, file: "Runner_current.log", at: processStart, messages: [
             "INFO Terminal] WRITE LINE: Listening for Jobs",
             "INFO Terminal] WRITE LINE: Running job: deploy"
