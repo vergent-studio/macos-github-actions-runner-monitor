@@ -40,6 +40,9 @@
 		A120D1000000000000000000 /* RunnerMetadataEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A220D1000000000000000000 /* RunnerMetadataEditor.swift */; };
 		A120D2000000000000000000 /* RunnerMetadataEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A220D2000000000000000000 /* RunnerMetadataEditorView.swift */; };
 		A120D3000000000000000000 /* RunnerMetadataTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A220D3000000000000000000 /* RunnerMetadataTests.swift */; };
+		B24100010000000000000001 /* RunnerRelocation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B24200010000000000000001 /* RunnerRelocation.swift */; };
+		B24100020000000000000001 /* RunnerRelocationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B24200020000000000000001 /* RunnerRelocationView.swift */; };
+		B24100030000000000000001 /* RunnerRelocationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B24200030000000000000001 /* RunnerRelocationTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -89,6 +92,9 @@
 		A220D1000000000000000000 /* RunnerMetadataEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Management/RunnerMetadataEditor.swift"; sourceTree = "<group>"; };
 		A220D2000000000000000000 /* RunnerMetadataEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RunnerMetadataEditorView.swift"; sourceTree = "<group>"; };
 		A220D3000000000000000000 /* RunnerMetadataTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RunnerMetadataTests.swift"; sourceTree = "<group>"; };
+		B24200010000000000000001 /* RunnerRelocation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Management/RunnerRelocation.swift"; sourceTree = "<group>"; };
+		B24200020000000000000001 /* RunnerRelocationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/RunnerRelocationView.swift"; sourceTree = "<group>"; };
+		B24200030000000000000001 /* RunnerRelocationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RunnerRelocationTests.swift"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -122,6 +128,8 @@
 			isa = PBXGroup;
 			children = (
 				A220D1000000000000000000 /* RunnerMetadataEditor.swift */,
+				B24200020000000000000001 /* RunnerRelocationView.swift */,
+				B24200010000000000000001 /* RunnerRelocation.swift */,
 				B90200030000000000000001 /* RunnerSupervisionEditorView.swift */,
 				B90200020000000000000001 /* RunnerSupervisionEditor.swift */,
 				B90200010000000000000001 /* RunnerManagementOperation.swift */,
@@ -207,6 +215,7 @@
 			children = (
 				A218B5000000000000000001 /* GitHubSecurityTests.swift */,
 				A220D3000000000000000000 /* RunnerMetadataTests.swift */,
+				B24200030000000000000001 /* RunnerRelocationTests.swift */,
 				B90200040000000000000001 /* RunnerManagementOperationTests.swift */,
 				A218B5000000000000000000 /* GitHubManagementTests.swift */,
 				A20000120000000000000001 /* RunnerMonitorTests.swift */,
@@ -313,6 +322,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B24100020000000000000001 /* RunnerRelocationView.swift in Sources */,
+				B24100010000000000000001 /* RunnerRelocation.swift in Sources */,
 				B90100030000000000000001 /* RunnerSupervisionEditorView.swift in Sources */,
 				B90100020000000000000001 /* RunnerSupervisionEditor.swift in Sources */,
 				B90100010000000000000001 /* RunnerManagementOperation.swift in Sources */,
@@ -350,6 +361,7 @@
 			files = (
 				A118B5000000000000000001 /* GitHubSecurityTests.swift in Sources */,
 				A120D3000000000000000000 /* RunnerMetadataTests.swift in Sources */,
+				B24100030000000000000001 /* RunnerRelocationTests.swift in Sources */,
 				B90100040000000000000001 /* RunnerManagementOperationTests.swift in Sources */,
 				A118B5000000000000000000 /* GitHubManagementTests.swift in Sources */,
 				A10000120000000000000001 /* RunnerMonitorTests.swift in Sources */,
