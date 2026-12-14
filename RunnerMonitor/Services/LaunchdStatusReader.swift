@@ -11,6 +11,8 @@ public struct LaunchdServiceSnapshot: Sendable, Equatable {
     public let stateDescription: String?
     public let querySucceeded: Bool
     public let errorMessage: String?
+    public let processStartedAt: Date?
+    public let plistPath: String?
 
     public init(
         serviceName: String,
@@ -20,7 +22,9 @@ public struct LaunchdServiceSnapshot: Sendable, Equatable {
         runsCount: Int? = nil,
         stateDescription: String? = nil,
         querySucceeded: Bool = true,
-        errorMessage: String? = nil
+        errorMessage: String? = nil,
+        processStartedAt: Date? = nil,
+        plistPath: String? = nil
     ) {
         self.serviceName = serviceName
         self.isLoaded = isLoaded
@@ -30,6 +34,8 @@ public struct LaunchdServiceSnapshot: Sendable, Equatable {
         self.stateDescription = stateDescription
         self.querySucceeded = querySucceeded
         self.errorMessage = errorMessage
+        self.processStartedAt = processStartedAt
+        self.plistPath = plistPath
     }
 
     public var isRunning: Bool {
@@ -44,39 +50,61 @@ public protocol LaunchdStatusReading: Sendable {
     func readStatus(for serviceName: String) -> LaunchdServiceSnapshot
 }
 
+/// Mutates one service in the same user domain used to read its state.
+public protocol LaunchdServiceControlling: LaunchdStatusReading {
+    func isDisabled(serviceName: String) throws -> Bool
+    func kickstart(serviceName: String, replacingRunningProcess: Bool) throws
+}
+
+public extension LaunchdServiceControlling {
+    func isDisabled(serviceName: String) throws -> Bool { false }
+}
+
 /// Reads per-user LaunchAgent state using `/bin/launchctl` with fixed arguments (no shell execution).
-public struct LaunchdStatusReader: LaunchdStatusReading, Sendable {
+public struct LaunchdStatusReader: LaunchdServiceControlling, Sendable {
     public let userID: uid_t
 
     public init(userID: uid_t = getuid()) {
         self.userID = userID
     }
 
+    private var domain: String { "gui/\(userID)" }
+
     public func readStatus(for serviceName: String) -> LaunchdServiceSnapshot {
-        let domainTarget = "gui/\(userID)/\(serviceName)"
-        let printResult = Self.runLaunchctl(arguments: ["print", domainTarget])
-
-        if printResult.TerminationStatus == 0 {
-            return Self.parseLaunchctlPrintOutput(printResult.stdout, serviceName: serviceName)
+        let result = Self.runLaunchctl(arguments: ["print", "\(domain)/\(serviceName)"])
+        if result.exitCode == 0 {
+            return Self.parseLaunchctlPrintOutput(result.output, serviceName: serviceName)
         }
 
-        // Fallback to `launchctl list <serviceName>`
-        let listResult = Self.runLaunchctl(arguments: ["list", serviceName])
-        if listResult.TerminationStatus == 0 {
-            return Self.parseLaunchctlListDetailOutput(listResult.stdout, serviceName: serviceName)
+        if result.exitCode == 113 && result.output.contains("Could not find service") {
+            return LaunchdServiceSnapshot(serviceName: serviceName, isLoaded: false, stateDescription: "not loaded")
         }
 
-        // Service is not loaded in launchd (normal when stopped/unloaded)
         return LaunchdServiceSnapshot(
             serviceName: serviceName,
             isLoaded: false,
-            pid: nil,
-            lastExitStatus: nil,
-            runsCount: nil,
-            stateDescription: "not loaded",
-            querySucceeded: true,
-            errorMessage: nil
+            querySucceeded: false,
+            errorMessage: result.message
         )
+    }
+
+    public func isDisabled(serviceName: String) throws -> Bool {
+        let result = Self.runLaunchctl(arguments: ["print-disabled", domain])
+        guard result.exitCode == 0 else { throw result.error }
+        return result.output.components(separatedBy: .newlines).contains {
+            let line = $0.trimmingCharacters(in: .whitespaces)
+            return line == "\"\(serviceName)\" => disabled" || line == "\"\(serviceName)\" => true"
+        }
+    }
+
+    public func kickstart(serviceName: String, replacingRunningProcess: Bool) throws {
+        var arguments = ["kickstart"]
+        if replacingRunningProcess {
+            arguments.append("-k")
+        }
+        arguments.append("\(domain)/\(serviceName)")
+        let result = Self.runLaunchctl(arguments: arguments)
+        guard result.exitCode == 0 else { throw result.error }
     }
 
     // MARK: - Parsers (exposed internal/public for unit tests)
@@ -86,10 +114,13 @@ public struct LaunchdStatusReader: LaunchdStatusReading, Sendable {
         var lastExitStatus: Int32?
         var runsCount: Int?
         var stateDescription: String?
+        var plistPath: String?
 
         for rawLine in output.components(separatedBy: .newlines) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("pid = ") {
+            if line.hasPrefix("path = ") && plistPath == nil {
+                plistPath = String(line.dropFirst("path = ".count))
+            } else if line.hasPrefix("pid = ") {
                 let val = line.dropFirst("pid = ".count).trimmingCharacters(in: .whitespaces)
                 if let parsed = Int32(val), parsed > 0 {
                     pid = parsed
@@ -114,7 +145,8 @@ public struct LaunchdStatusReader: LaunchdStatusReading, Sendable {
             lastExitStatus: lastExitStatus,
             runsCount: runsCount,
             stateDescription: stateDescription,
-            querySucceeded: true
+            processStartedAt: pid.flatMap(Self.processStart),
+            plistPath: plistPath
         )
     }
 
@@ -149,12 +181,32 @@ public struct LaunchdStatusReader: LaunchdStatusReading, Sendable {
         )
     }
 
+    // MARK: - Process Evidence
+
+    private static func processStart(pid: Int32) -> Date? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size,
+              info.pbi_start_tvsec > 0 else { return nil }
+        return Date(timeIntervalSince1970: Double(info.pbi_start_tvsec) + Double(info.pbi_start_tvusec) / 1_000_000)
+    }
+
     // MARK: - Process Execution
 
     private struct CommandOutput {
-        let TerminationStatus: Int32
-        let stdout: String
-        let stderr: String
+        let exitCode: Int32
+        let output: String
+
+        var message: String {
+            let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty
+                ? "launchctl exited with status \(exitCode)."
+                : SecretRedactor.redact(trimmed)
+        }
+
+        var error: NSError {
+            NSError(domain: "LaunchdStatusReader", code: Int(exitCode), userInfo: [NSLocalizedDescriptionKey: message])
+        }
     }
 
     private static func runLaunchctl(arguments: [String]) -> CommandOutput {
@@ -162,23 +214,17 @@ public struct LaunchdStatusReader: LaunchdStatusReading, Sendable {
         process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
         process.arguments = arguments
 
-        let stdoutPipe = Pipe()
-        let stderrPipe = Pipe()
-        process.standardOutput = stdoutPipe
-        process.standardError = stderrPipe
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = output
 
         do {
             try process.run()
-            let stdoutData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-            let stderrData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+            let data = output.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
-            return CommandOutput(
-                TerminationStatus: process.terminationStatus,
-                stdout: String(data: stdoutData, encoding: .utf8) ?? "",
-                stderr: String(data: stderrData, encoding: .utf8) ?? ""
-            )
+            return CommandOutput(exitCode: process.terminationStatus, output: String(decoding: data, as: UTF8.self))
         } catch {
-            return CommandOutput(TerminationStatus: -1, stdout: "", stderr: error.localizedDescription)
+            return CommandOutput(exitCode: -1, output: error.localizedDescription)
         }
     }
 }
