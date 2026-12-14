@@ -54,6 +54,7 @@ public struct RunnerServiceConfig: Codable, Sendable, Equatable {
     public let standardErrorURL: URL?
     public let workingDirectoryURL: URL?
     public let programArguments: [String]
+    public let program: String?
     public let runAtLoad: Bool
     public let keepAlive: Bool
     public let throttleInterval: Int?
@@ -73,7 +74,8 @@ public struct RunnerServiceConfig: Codable, Sendable, Equatable {
         keepAlive: Bool = false,
         throttleInterval: Int? = nil,
         validationIssues: [String] = [],
-        keepAliveIsConditional: Bool? = nil
+        keepAliveIsConditional: Bool? = nil,
+        program: String? = nil
     ) {
         self.serviceName = serviceName
         self.plistURL = plistURL
@@ -83,12 +85,15 @@ public struct RunnerServiceConfig: Codable, Sendable, Equatable {
         self.standardErrorURL = standardErrorURL
         self.workingDirectoryURL = workingDirectoryURL
         self.programArguments = programArguments
+        self.program = program
         self.runAtLoad = runAtLoad
         self.keepAlive = keepAlive
         self.throttleInterval = throttleInterval
         self.validationIssues = validationIssues
         self.keepAliveIsConditional = keepAliveIsConditional
     }
+
+    var effectiveProgram: String? { program ?? programArguments.first }
 
     public var isInstalled: Bool {
         isServiceFilePresent && isPlistPresent && validationIssues.isEmpty

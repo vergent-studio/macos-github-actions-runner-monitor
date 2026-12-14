@@ -61,13 +61,16 @@ struct RunnerServiceLifecycle: Sendable {
             guard service.isLoaded else {
                 return .needsSetup("Load this runner's LaunchAgent through supervision setup in Settings.")
             }
-            if let loadedPlistPath = service.plistPath,
-               URL(fileURLWithPath: loadedPlistPath).standardizedFileURL.resolvingSymlinksInPath() != plist {
+            if service.plistPath.map({ URL(fileURLWithPath: $0).standardizedFileURL.resolvingSymlinksInPath() != plist }) == true ||
+                Self.loadedProgramDiffers(service, from: candidate.directoryURL) {
                 return .needsSetup("The loaded LaunchAgent differs from this runner's configuration.")
             }
 
             let attempt = captureAttempt(for: candidate, service: service)
             if let refusal = refusalToInterrupt(service: service, logs: attempt.previousLogs) {
+                return refusal
+            }
+            if service.isRunning, let refusal = refusalIfServiceChanged(since: service) {
                 return refusal
             }
             return try await activate(candidate: candidate, attempt: attempt) {
@@ -79,26 +82,49 @@ struct RunnerServiceLifecycle: Sendable {
     }
 
     func validatedPlist(for candidate: DiscoveredRunnerCandidate, config: RunnerServiceConfig) -> URL? {
-        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.")
-        guard config.isInstalled, config.validationIssues.isEmpty,
-              config.serviceName.hasPrefix("actions.runner."),
-              config.serviceName.unicodeScalars.allSatisfy(allowed.contains),
-              let configuredPlist = config.plistURL,
+        guard config.isInstalled, let configuredPlist = config.plistURL,
               config.workingDirectoryURL?.path == candidate.directoryURL.path,
-              let executable = config.programArguments.first else {
-            return nil
-        }
+              let executable = config.effectiveProgram,
+              Self.isRunnerScript(executable, in: candidate.directoryURL) else { return nil }
+        return Self.validatedTarget(
+            configuredPlist, serviceName: config.serviceName, in: discovery.launchAgentsDirectoryURL
+        )
+    }
 
-        let plist = configuredPlist.standardizedFileURL.resolvingSymlinksInPath()
-        let launchAgents = discovery.launchAgentsDirectoryURL.standardizedFileURL.resolvingSymlinksInPath()
-        let runnerScript = candidate.directoryURL.appendingPathComponent("runsvc.sh")
-        guard plist.deletingLastPathComponent().path == launchAgents.path,
-              plist.lastPathComponent == "\(config.serviceName).plist",
-              URL(fileURLWithPath: executable).standardizedFileURL.resolvingSymlinksInPath().path == runnerScript.path,
-              runnerScript.resolvingSymlinksInPath().path == runnerScript.path else {
-            return nil
+    static func validatedTarget(_ url: URL, serviceName: String, in launchAgents: URL) -> URL? {
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.")
+        guard serviceName.hasPrefix("actions.runner."),
+              serviceName.unicodeScalars.allSatisfy(allowed.contains) else { return nil }
+        let plist = url.standardizedFileURL.resolvingSymlinksInPath()
+        let expected = launchAgents.standardizedFileURL.resolvingSymlinksInPath().appendingPathComponent("\(serviceName).plist")
+        return plist.path == expected.path ? plist : nil
+    }
+
+    static func isRunnerScript(_ program: String, in directory: URL) -> Bool {
+        guard program.hasPrefix("/") else { return false }
+        let expected = directory.appendingPathComponent("runsvc.sh")
+        return expected.resolvingSymlinksInPath().path == expected.path &&
+            URL(fileURLWithPath: program).standardizedFileURL.resolvingSymlinksInPath().path == expected.path
+    }
+
+    static func loadedProgramDiffers(_ service: LaunchdServiceSnapshot, from directory: URL) -> Bool {
+        if let program = service.programPath, !isRunnerScript(program, in: directory) { return true }
+        if let workingDirectory = service.workingDirectoryPath {
+            return !workingDirectory.hasPrefix("/") ||
+                URL(fileURLWithPath: workingDirectory).standardizedFileURL.resolvingSymlinksInPath().path != directory.path
         }
-        return plist
+        return false
+    }
+
+    func refusalIfServiceChanged(since observed: LaunchdServiceSnapshot) -> RunnerServiceActionResult? {
+        let current = launchdReader.readStatus(for: observed.serviceName)
+        guard current.querySucceeded, current.isLoaded == observed.isLoaded, current.isRunning == observed.isRunning,
+              current.pid == observed.pid, current.processStartedAt == observed.processStartedAt,
+              current.runsCount == observed.runsCount, current.plistPath == observed.plistPath,
+              current.programPath == observed.programPath, current.workingDirectoryPath == observed.workingDirectoryPath else {
+            return .skipped("The LaunchAgent changed while checking runner activity. Try again.")
+        }
+        return nil
     }
 
     /// Returns a reason when loaded activity cannot be established safely just before a mutation.
@@ -113,6 +139,7 @@ struct RunnerServiceLifecycle: Sendable {
               Self.logTime(sessionStart, isAtOrAfter: processStart),
               logs.logAccessError == nil,
               !logs.sessionExited,
+              !logs.isManualSession,
               !logs.isServiceRetryingInStdout,
               !logs.isServiceFatalFailureInStdout else {
             return .skipped("Unable to determine whether the current listener is running a job.")
@@ -173,7 +200,7 @@ struct RunnerServiceLifecycle: Sendable {
             let logs = logReader.readSnapshot(for: candidate)
             let newSession = logs.sessionLogURL != attempt.previousLogs.sessionLogURL ||
                 logs.sessionStartedAt != attempt.previousLogs.sessionStartedAt
-            let currentSession = newSession && logs.sessionStartedAt.map {
+            let currentSession = newSession && !logs.isManualSession && logs.sessionStartedAt.map {
                 Self.logTime($0, isAtOrAfter: startedAt)
             } == true
             let currentOutputFailure = outputFailure(for: config, since: attempt.previousOutput)
@@ -234,7 +261,8 @@ struct RunnerServiceLifecycle: Sendable {
     }
 
     private static func logPosition(_ url: URL) -> LogPosition? {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.resolvingSymlinksInPath().path),
+              attrs[.type] as? FileAttributeType == .typeRegular,
               let inode = attrs[.systemFileNumber] as? NSNumber,
               let size = attrs[.size] as? NSNumber else { return nil }
         return LogPosition(inode: inode.uint64Value, size: size.uint64Value)
@@ -261,7 +289,7 @@ struct RunnerServiceLifecycle: Sendable {
         let limit: UInt64 = 128 * 1024
         let oldSize = previous.flatMap { $0.inode == current.inode && $0.size <= current.size ? $0.size : nil } ?? 0
         let start = max(oldSize, current.size > limit ? current.size - limit : 0)
-        guard start < current.size, let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        guard start < current.size, let handle = try? RunnerLogReader.openRegularLog(url) else { return nil }
         defer { try? handle.close() }
         do {
             try handle.seek(toOffset: start)

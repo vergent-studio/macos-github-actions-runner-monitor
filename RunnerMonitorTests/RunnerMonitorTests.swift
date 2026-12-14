@@ -41,6 +41,7 @@ final class LifecycleLaunchdMock: LaunchdServiceControlling, @unchecked Sendable
 
     private let lock = NSLock()
     private var snapshots: [String: LaunchdServiceSnapshot]
+    private var nextSnapshots: [String: [LaunchdServiceSnapshot]] = [:]
     private var operations: [Kickstart] = []
     private var unloadedServices: [String] = []
     private var loadedPlists: [URL] = []
@@ -86,9 +87,19 @@ final class LifecycleLaunchdMock: LaunchdServiceControlling, @unchecked Sendable
         lock.withLock { snapshots[snapshot.serviceName] = snapshot }
     }
 
+    func setNextSnapshots(_ values: [LaunchdServiceSnapshot], for serviceName: String) {
+        lock.withLock { nextSnapshots[serviceName] = values }
+    }
+
     func readStatus(for serviceName: String) -> LaunchdServiceSnapshot {
-        lock.withLock { snapshots[serviceName] } ??
-            LaunchdServiceSnapshot(serviceName: serviceName, isLoaded: false)
+        lock.withLock {
+            if var scheduled = nextSnapshots[serviceName], !scheduled.isEmpty {
+                let next = scheduled.removeFirst()
+                nextSnapshots[serviceName] = scheduled
+                snapshots[serviceName] = next
+            }
+            return snapshots[serviceName] ?? LaunchdServiceSnapshot(serviceName: serviceName, isLoaded: false)
+        }
     }
 
     func kickstart(serviceName: String, replacingRunningProcess: Bool) throws {
@@ -393,6 +404,76 @@ struct RunnerMonitorTests {
 
         let result = await app.restartRunner(fixture.runnerDir.path)
         #expect(result.requiresSetup)
+        #expect(launchd.kickstarts.isEmpty)
+    }
+
+    @Test("Restart validates the effective executable on disk and in launchd")
+    @MainActor
+    func dashboardRestartValidatesEffectiveExecutable() async throws {
+        let temp = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let fixture = try restartFixture(in: temp)
+        let wrapper = fixture.runnerDir.appendingPathComponent("runsvc.sh").path
+        let stopped = LaunchdServiceSnapshot(serviceName: fixture.serviceName, isLoaded: true)
+        let launchd = LifecycleLaunchdMock(snapshots: [
+            fixture.serviceName: LaunchdServiceSnapshot(
+                serviceName: fixture.serviceName, isLoaded: true, programPath: wrapper,
+                workingDirectoryPath: fixture.launchAgents.path
+            )
+        ], didBootstrap: { mock, _ in
+            let now = Date()
+            mock.setStatus(.init(serviceName: fixture.serviceName, isLoaded: true, pid: 501, processStartedAt: now))
+            try Self.writeListenerLog(in: fixture.runnerDir, file: "Runner_repair.log", at: now, messages: [
+                "INFO Terminal] WRITE LINE: Listening for Jobs"
+            ])
+        })
+        let app = try serviceActionApp(in: temp, launchAgents: fixture.launchAgents, launchd: launchd)
+        await app.performRefresh()
+
+        #expect(await app.restartRunner(fixture.runnerDir.path).requiresSetup)
+        #expect(launchd.kickstarts.isEmpty)
+
+        launchd.setStatus(.init(serviceName: fixture.serviceName, isLoaded: true, programPath: "/bin/false"))
+        #expect(await app.restartRunner(fixture.runnerDir.path).requiresSetup)
+        #expect(launchd.kickstarts.isEmpty)
+
+        launchd.setStatus(stopped)
+        var plist = try Self.readPlist(fixture.plistURL)
+        plist["Program"] = "/bin/false"
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        try data.write(to: fixture.plistURL)
+        #expect(await app.restartRunner(fixture.runnerDir.path).requiresSetup)
+        #expect(launchd.kickstarts.isEmpty)
+
+        await app.applyServiceSupervisionSetup()
+        #expect(app.setupActionResults[fixture.runnerDir.path] == .activation(.recovered))
+        let repaired = try Self.readPlist(fixture.plistURL)
+        #expect(repaired["Program"] == nil)
+        #expect((repaired["ProgramArguments"] as? [String])?.first == wrapper)
+    }
+
+    @Test("Restart skips a replacement process that appeared after the activity check")
+    @MainActor
+    func dashboardRestartSkipsProcessReplacementDuringCheck() async throws {
+        let temp = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let fixture = try restartFixture(in: temp)
+        let previousStart = Date().addingTimeInterval(-30)
+        let idle = LaunchdServiceSnapshot(
+            serviceName: fixture.serviceName, isLoaded: true, pid: 1001, runsCount: 1, processStartedAt: previousStart
+        )
+        let launchd = LifecycleLaunchdMock(snapshots: [fixture.serviceName: idle])
+        let app = try serviceActionApp(in: temp, launchAgents: fixture.launchAgents, launchd: launchd)
+        try Self.writeListenerLog(in: fixture.runnerDir, file: "Runner_idle.log", at: previousStart, messages: [
+            "INFO Terminal] WRITE LINE: Listening for Jobs"
+        ])
+        await app.performRefresh()
+
+        launchd.setNextSnapshots([idle, .init(
+            serviceName: fixture.serviceName, isLoaded: true, pid: 1002, runsCount: 2, processStartedAt: Date()
+        )], for: fixture.serviceName)
+        #expect(await app.restartRunner(fixture.runnerDir.path) ==
+            .skipped("The LaunchAgent changed while checking runner activity. Try again."))
         #expect(launchd.kickstarts.isEmpty)
     }
 
@@ -927,6 +1008,7 @@ struct RunnerMonitorTests {
         [2026-10-15 10:00:00Z INFO CommandLineParser] Adding Command: run
         [2026-10-15 10:00:02Z INFO Terminal] WRITE LINE: 2026-10-15 10:00:02Z: Listening for Jobs
         [2026-10-15 10:05:00Z INFO Terminal] WRITE LINE: 2026-10-15 10:05:00Z: Running job: stale-job-from-earlier
+        [2026-10-15 11:05:00Z INFO MessageListener] Late log line from the previous session
         """
         let fixture = try createRunnerFixture(
             in: root,
@@ -1090,6 +1172,9 @@ struct RunnerMonitorTests {
         defer { try? FileManager.default.removeItem(at: temp) }
         let fixture = try restartFixture(in: temp)
         let original = try Self.removeSupervisionPolicy(from: fixture.plistURL)
+        let stderr = temp.appendingPathComponent("Logs/\(fixture.serviceName)/stderr.log")
+        try "Failed: previous listener crashed\n".write(to: stderr, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-60)], ofItemAtPath: stderr.path)
         let launchd = LifecycleLaunchdMock(snapshots: [
             fixture.serviceName: LaunchdServiceSnapshot(
                 serviceName: fixture.serviceName, isLoaded: true, lastExitStatus: 0, runsCount: 1

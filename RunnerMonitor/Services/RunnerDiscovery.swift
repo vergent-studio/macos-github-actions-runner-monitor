@@ -232,6 +232,7 @@ public struct RunnerDiscovery: Sendable {
         var standardErrorURL: URL?
         var workingDirectoryURL: URL?
         var programArguments: [String] = []
+        var program: String?
         var runAtLoad = false
         var keepAlive = false
         var keepAliveIsConditional: Bool?
@@ -255,6 +256,12 @@ public struct RunnerDiscovery: Sendable {
                         workingDirectoryURL = workURL
                         if workURL.path != runnerDirURL.path {
                             validationIssues.append("LaunchAgent WorkingDirectory (\(workURL.path)) does not match runner directory (\(runnerDirURL.path)).")
+                        }
+                    }
+                    if let programValue = dict["Program"] {
+                        program = programValue as? String
+                        if program == nil || program?.isEmpty == true {
+                            validationIssues.append("LaunchAgent Program is invalid.")
                         }
                     }
                     if let args = dict["ProgramArguments"] as? [String] {
@@ -319,7 +326,8 @@ public struct RunnerDiscovery: Sendable {
             keepAlive: keepAlive,
             throttleInterval: throttleInterval,
             validationIssues: validationIssues,
-            keepAliveIsConditional: keepAliveIsConditional
+            keepAliveIsConditional: keepAliveIsConditional,
+            program: program
         )
     }
 
@@ -386,8 +394,7 @@ public struct RunnerDiscovery: Sendable {
         guard isSubpath(resolvedFile, of: boundaryURL) else {
             return false
         }
-        var isDir: ObjCBool = false
-        let exists = FileManager.default.fileExists(atPath: resolvedFile.path, isDirectory: &isDir)
-        return exists && !isDir.boolValue && FileManager.default.isReadableFile(atPath: resolvedFile.path)
+        return (try? resolvedFile.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true &&
+            FileManager.default.isReadableFile(atPath: resolvedFile.path)
     }
 }

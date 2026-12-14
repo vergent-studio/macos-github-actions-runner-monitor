@@ -13,6 +13,8 @@ public struct LaunchdServiceSnapshot: Sendable, Equatable {
     public let errorMessage: String?
     public let processStartedAt: Date?
     public let plistPath: String?
+    public let programPath: String?
+    public let workingDirectoryPath: String?
 
     public init(
         serviceName: String,
@@ -24,7 +26,9 @@ public struct LaunchdServiceSnapshot: Sendable, Equatable {
         querySucceeded: Bool = true,
         errorMessage: String? = nil,
         processStartedAt: Date? = nil,
-        plistPath: String? = nil
+        plistPath: String? = nil,
+        programPath: String? = nil,
+        workingDirectoryPath: String? = nil
     ) {
         self.serviceName = serviceName
         self.isLoaded = isLoaded
@@ -36,6 +40,8 @@ public struct LaunchdServiceSnapshot: Sendable, Equatable {
         self.errorMessage = errorMessage
         self.processStartedAt = processStartedAt
         self.plistPath = plistPath
+        self.programPath = programPath
+        self.workingDirectoryPath = workingDirectoryPath
     }
 
     public var isRunning: Bool {
@@ -134,11 +140,17 @@ public struct LaunchdStatusReader: LaunchdServiceControlling, Sendable {
         var runsCount: Int?
         var stateDescription: String?
         var plistPath: String?
+        var programPath: String?
+        var workingDirectoryPath: String?
 
         for rawLine in output.components(separatedBy: .newlines) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("path = ") && plistPath == nil {
                 plistPath = String(line.dropFirst("path = ".count))
+            } else if line.hasPrefix("program = ") && programPath == nil {
+                programPath = String(line.dropFirst("program = ".count))
+            } else if line.hasPrefix("working directory = ") && workingDirectoryPath == nil {
+                workingDirectoryPath = String(line.dropFirst("working directory = ".count))
             } else if line.hasPrefix("pid = ") {
                 let val = line.dropFirst("pid = ".count).trimmingCharacters(in: .whitespaces)
                 if let parsed = Int32(val), parsed > 0 {
@@ -165,7 +177,9 @@ public struct LaunchdStatusReader: LaunchdServiceControlling, Sendable {
             runsCount: runsCount,
             stateDescription: stateDescription,
             processStartedAt: pid.flatMap(Self.processStart),
-            plistPath: plistPath
+            plistPath: plistPath,
+            programPath: programPath,
+            workingDirectoryPath: workingDirectoryPath
         )
     }
 

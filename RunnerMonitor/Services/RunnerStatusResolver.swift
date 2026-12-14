@@ -367,12 +367,12 @@ public struct RunnerStatusResolver: Sendable {
 
         // Determine if the latest diagnostic log on disk is stale (from an earlier process instance)
         let isStaleSessionLog: Bool = {
-            if logSnapshot.sessionExited {
+            if logSnapshot.sessionExited || logSnapshot.isManualSession {
                 return true
             }
-            if let procStart = processStartedAt,
-               let lastActivity = logSnapshot.lastActivityAt,
-               lastActivity.addingTimeInterval(2.0) < procStart {
+            if let procStart = processStartedAt ?? launchd.processStartedAt,
+               let sessionStart = logSnapshot.sessionStartedAt ?? logSnapshot.lastActivityAt,
+               sessionStart.timeIntervalSince1970 < floor(procStart.timeIntervalSince1970) {
                 return true
             }
             return false

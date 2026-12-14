@@ -158,13 +158,11 @@ public struct ServiceSetupManager: Sendable {
             let rollbackCmd = "launchctl unload \"\(plistURL.path)\" && (cd \"\(candidate.directoryURL.path)\" && ./svc.sh uninstall)"
 
             if let svcConfig = candidate.serviceConfig {
-                let runnerScript = candidate.directoryURL.appendingPathComponent("runsvc.sh")
-                let expectedExecutable = svcConfig.programArguments.first.map {
-                    URL(fileURLWithPath: $0).standardizedFileURL.resolvingSymlinksInPath()
-                }
+                let loadedProgramMismatch = RunnerServiceLifecycle.loadedProgramDiffers(launchdSnap, from: candidate.directoryURL)
                 let needsRepair = svcConfig.isPlistPresent &&
                     (svcConfig.workingDirectoryURL?.path != candidate.directoryURL.path ||
-                     expectedExecutable?.path != runnerScript.path || svcConfig.serviceName != plistURL.deletingPathExtension().lastPathComponent)
+                     svcConfig.effectiveProgram.map { RunnerServiceLifecycle.isRunnerScript($0, in: candidate.directoryURL) } != true ||
+                     svcConfig.serviceName != plistURL.deletingPathExtension().lastPathComponent || loadedProgramMismatch)
                 if !svcConfig.validationIssues.isEmpty || needsRepair {
                     items.append(
                         RunnerServiceSetupPlanItem(
@@ -315,6 +313,10 @@ public struct ServiceSetupManager: Sendable {
                     return .activation(refusal)
                 }
                 if latest.isLoaded {
+                    if let refusal = lifecycle.refusalIfServiceChanged(since: latest) {
+                        if let backup { try rollback(using: backup) }
+                        return .activation(refusal)
+                    }
                     try controller.bootout(serviceName: item.serviceName)
                     didBootout = true
                 }
@@ -370,7 +372,8 @@ public struct ServiceSetupManager: Sendable {
         lifecycle: RunnerServiceLifecycle
     ) -> RunnerServiceActionResult? {
         if let refusal = refusalToUseService(item, service: service) { return refusal }
-        if item.action == .repairInvalidConfiguration && service.isRunning {
+        if service.isRunning && (item.action == .repairInvalidConfiguration ||
+            RunnerServiceLifecycle.loadedProgramDiffers(service, from: item.runnerDirectoryURL)) {
             return .skipped("Unable to establish the activity of a running LaunchAgent with invalid runner configuration.")
         }
         return lifecycle.refusalToInterrupt(service: service, logs: logs)
@@ -449,6 +452,7 @@ public struct ServiceSetupManager: Sendable {
 
             let existingArgs = plistDict["ProgramArguments"] as? [String] ?? []
             plistDict["Label"] = item.serviceName
+            plistDict.removeValue(forKey: "Program")
             plistDict["ProgramArguments"] = [rootRunsvcURL.path] + existingArgs.dropFirst()
             plistDict["WorkingDirectory"] = runnerDir.path
             plistDict["StandardOutPath"] = plistDict["StandardOutPath"] ?? serviceLogDir.appendingPathComponent("stdout.log").path
@@ -530,12 +534,9 @@ public struct ServiceSetupManager: Sendable {
     // MARK: - Helpers
 
     private func isSafeTarget(_ item: RunnerServiceSetupPlanItem) -> Bool {
-        let labelCharacters = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.")
-        let expected = launchAgentsDirectoryURL.resolvingSymlinksInPath()
-            .appendingPathComponent("\(item.serviceName).plist")
-        return item.serviceName.hasPrefix("actions.runner.") &&
-            item.serviceName.unicodeScalars.allSatisfy(labelCharacters.contains) &&
-            item.targetPlistURL.resolvingSymlinksInPath().path == expected.path
+        RunnerServiceLifecycle.validatedTarget(
+            item.targetPlistURL, serviceName: item.serviceName, in: launchAgentsDirectoryURL
+        ) != nil
     }
 
     private static func plistIsDisabled(_ url: URL) -> Bool {
