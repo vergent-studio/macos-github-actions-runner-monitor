@@ -29,6 +29,19 @@ public struct RunnerRow: View {
         VStack(alignment: .leading, spacing: 8) {
             summaryButton
 
+            if runner.registration != nil, runner.serviceConfig?.hasAutomaticSupervision != true,
+               serviceActionResult?.requiresSetup != true, let onSetup {
+                HStack(spacing: 8) {
+                    Label("Automatic supervision is missing", systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    Spacer()
+                    Button("Open Settings", action: onSetup)
+                        .buttonStyle(.borderless)
+                        .font(.caption)
+                }
+            }
+
             if let onRestart {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     if isRestarting {

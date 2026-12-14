@@ -49,6 +49,25 @@ public struct RunnerServiceSetupPlanItem: Identifiable, Sendable, Equatable {
     }
 }
 
+public enum RunnerServiceSetupResult: Sendable, Equatable {
+    case alreadyConfigured
+    case configured
+    case activation(RunnerServiceActionResult)
+
+    public var message: String {
+        switch self {
+        case .alreadyConfigured:
+            return "Automatic supervision is already configured."
+        case .configured:
+            return "Automatic supervision configured."
+        case .activation(.recovered):
+            return "Automatic supervision configured. Listener is ready."
+        case .activation(let result):
+            return result.message
+        }
+    }
+}
+
 public struct ServiceSetupBackup: Sendable, Equatable {
     public let runnerDirectoryURL: URL
     public let serviceName: String
@@ -139,7 +158,12 @@ public struct ServiceSetupManager: Sendable {
             let rollbackCmd = "launchctl unload \"\(plistURL.path)\" && (cd \"\(candidate.directoryURL.path)\" && ./svc.sh uninstall)"
 
             if let svcConfig = candidate.serviceConfig {
-                if !svcConfig.validationIssues.isEmpty {
+                let loadedProgramMismatch = RunnerServiceLifecycle.loadedProgramDiffers(launchdSnap, from: candidate.directoryURL)
+                let needsRepair = svcConfig.isPlistPresent &&
+                    (svcConfig.workingDirectoryURL?.path != candidate.directoryURL.path ||
+                     svcConfig.effectiveProgram.map { RunnerServiceLifecycle.isRunnerScript($0, in: candidate.directoryURL) } != true ||
+                     svcConfig.serviceName != plistURL.deletingPathExtension().lastPathComponent || loadedProgramMismatch)
+                if !svcConfig.validationIssues.isEmpty || needsRepair {
                     items.append(
                         RunnerServiceSetupPlanItem(
                             runnerName: runnerName,
@@ -149,12 +173,14 @@ public struct ServiceSetupManager: Sendable {
                             action: .repairInvalidConfiguration,
                             isCurrentlyRunning: isRunning,
                             isCurrentlyBusy: isBusy,
-                            explanation: "Existing service configuration has validation issues: \(svcConfig.validationIssues.joined(separator: " "))",
+                            explanation: svcConfig.validationIssues.isEmpty
+                                ? "The LaunchAgent must point to this runner's directory and service script."
+                                : svcConfig.validationIssues.joined(separator: " "),
                             rollbackInstructions: rollbackCmd
                         )
                     )
                 } else if svcConfig.isServiceFilePresent && svcConfig.isPlistPresent {
-                    if svcConfig.runAtLoad && svcConfig.keepAlive && svcConfig.throttleInterval == 30 {
+                    if svcConfig.hasAutomaticSupervision {
                         items.append(
                             RunnerServiceSetupPlanItem(
                                 runnerName: runnerName,
@@ -218,37 +244,152 @@ public struct ServiceSetupManager: Sendable {
         return items
     }
 
-    // MARK: - Step 7–10: Apply Configuration Safely (Filesystem Preparation & Validation)
+    // MARK: - Live Setup
 
-    /// Prepares or updates the runner's `runsvc.sh`, `.service`, log folder, and LaunchAgent `.plist`
-    /// idempotently, creating backups before modifying existing files.
-    /// Does not stop a busy runner unless `allowStoppingBusyRunner` is explicitly true.
+    /// Applies the reviewed policy to one installation. A changed plist must be read
+    /// again by launchd, even when its service is already loaded and stopped.
+    func applySetup(
+        for item: RunnerServiceSetupPlanItem,
+        in rootURL: URL,
+        backupRootURL: URL,
+        startServices: Bool,
+        lifecycle: RunnerServiceLifecycle
+    ) async -> RunnerServiceSetupResult {
+        guard item.action != .skipNotConfigured else {
+            return .activation(.skipped(item.explanation))
+        }
+        let root = rootURL.standardizedFileURL.resolvingSymlinksInPath()
+        guard let candidate = discovery.inspectCandidate(at: item.runnerDirectoryURL, canonicalRootURL: root),
+              candidate.configurationErrors.isEmpty,
+              (candidate.serviceConfig?.serviceName ?? Self.deriveDefaultServiceName(from: candidate)) == item.serviceName,
+              isSafeTarget(item) else {
+            return .activation(.skipped("The runner or its LaunchAgent configuration changed. Inspect the setup plan again."))
+        }
+        do {
+            if !startServices {
+                _ = try applyConfiguration(for: item, backupRootURL: backupRootURL)
+                return item.action == .none ? .alreadyConfigured : .configured
+            }
+
+            guard let controller = launchdReader as? any LaunchdServiceControlling else {
+                return .activation(.failed("LaunchAgent controls are unavailable."))
+            }
+            let disabled = try controller.isDisabled(serviceName: item.serviceName)
+            if item.action != .none {
+                let before = launchdReader.readStatus(for: item.serviceName)
+                let logs = logReader.readSnapshot(for: candidate)
+                if let refusal = refusalToChange(item, service: before, logs: logs, lifecycle: lifecycle) {
+                    return .activation(refusal)
+                }
+            }
+
+            let backup = try applyConfiguration(for: item, backupRootURL: backupRootURL)
+            var didBootout = false
+            do {
+                guard let prepared = discovery.inspectCandidate(at: item.runnerDirectoryURL, canonicalRootURL: root),
+                      let config = prepared.serviceConfig, config.hasAutomaticSupervision,
+                      let plist = lifecycle.validatedPlist(for: prepared, config: config),
+                      plist.path == item.targetPlistURL.resolvingSymlinksInPath().path else {
+                    throw Self.setupError("The prepared LaunchAgent failed validation. Inspect the setup plan again.")
+                }
+                let latest = launchdReader.readStatus(for: item.serviceName)
+                if item.action == .none && latest.isLoaded {
+                    if let refusal = refusalToUseService(item, service: latest) {
+                        return .activation(refusal)
+                    }
+                    if disabled {
+                        try controller.enable(serviceName: item.serviceName)
+                    }
+                    if latest.isRunning {
+                        return disabled ? .configured : .alreadyConfigured
+                    }
+                    return .activation(await lifecycle.restart(candidate: prepared))
+                }
+
+                let attempt = lifecycle.captureAttempt(for: prepared, service: latest)
+                // A job can start while the backup and updated plist are being written.
+                if let refusal = refusalToChange(item, service: latest, logs: attempt.previousLogs, lifecycle: lifecycle) {
+                    if let backup { try rollback(using: backup) }
+                    return .activation(refusal)
+                }
+                if latest.isLoaded {
+                    if let refusal = lifecycle.refusalIfServiceChanged(since: latest) {
+                        if let backup { try rollback(using: backup) }
+                        return .activation(refusal)
+                    }
+                    try controller.bootout(serviceName: item.serviceName)
+                    didBootout = true
+                }
+                if disabled || (!latest.isLoaded && Self.plistIsDisabled(plist)) {
+                    try controller.enable(serviceName: item.serviceName)
+                }
+                return .activation(try await lifecycle.activate(candidate: prepared, attempt: attempt) {
+                    // RunAtLoad starts the listener when the updated LaunchAgent is registered.
+                    try controller.bootstrap(plistURL: plist)
+                })
+            } catch {
+                if let backup {
+                    do {
+                        try rollback(using: backup)
+                    } catch {
+                        return .activation(.failed("Could not restore the prior configuration. Check the setup backup. \(SecretRedactor.redact(error.localizedDescription))"))
+                    }
+                }
+                if didBootout {
+                    // Reapply the prior plist after a failed bootstrap so the existing service
+                    // can still run. The restored settings also allow setup to be retried.
+                    do {
+                        try controller.bootstrap(plistURL: item.targetPlistURL)
+                    } catch {
+                        return .activation(.failed("Could not reload the LaunchAgent or restore the prior service. \(SecretRedactor.redact(error.localizedDescription))"))
+                    }
+                }
+                throw error
+            }
+        } catch {
+            return .activation(.failed(SecretRedactor.redact(error.localizedDescription)))
+        }
+    }
+
+    private func refusalToUseService(
+        _ item: RunnerServiceSetupPlanItem,
+        service: LaunchdServiceSnapshot
+    ) -> RunnerServiceActionResult? {
+        guard service.querySucceeded else {
+            return .skipped("Unable to determine the LaunchAgent state. \(service.errorMessage ?? "")")
+        }
+        if let path = service.plistPath,
+           URL(fileURLWithPath: path).resolvingSymlinksInPath().path != item.targetPlistURL.resolvingSymlinksInPath().path {
+            return .skipped("The loaded LaunchAgent points to a different plist.")
+        }
+        return nil
+    }
+
+    private func refusalToChange(
+        _ item: RunnerServiceSetupPlanItem,
+        service: LaunchdServiceSnapshot,
+        logs: RunnerLogSnapshot,
+        lifecycle: RunnerServiceLifecycle
+    ) -> RunnerServiceActionResult? {
+        if let refusal = refusalToUseService(item, service: service) { return refusal }
+        if service.isRunning && (item.action == .repairInvalidConfiguration ||
+            RunnerServiceLifecycle.loadedProgramDiffers(service, from: item.runnerDirectoryURL)) {
+            return .skipped("Unable to establish the activity of a running LaunchAgent with invalid runner configuration.")
+        }
+        return lifecycle.refusalToInterrupt(service: service, logs: logs)
+    }
+
+    // MARK: - Filesystem Preparation, Validation, and Backup
+
     @discardableResult
     public func applyConfiguration(
         for item: RunnerServiceSetupPlanItem,
-        backupRootURL: URL,
-        allowStoppingBusyRunner: Bool = false,
-        startOrReloadLaunchdService: Bool = false
+        backupRootURL: URL
     ) throws -> ServiceSetupBackup? {
-        if item.action == .skipNotConfigured {
-            return nil
+        guard item.action != .skipNotConfigured, item.action != .none else { return nil }
+        guard isSafeTarget(item) else {
+            throw Self.setupError("The LaunchAgent plist must be installed in the current user's LaunchAgents directory.")
         }
-
-        if item.isCurrentlyBusy && !allowStoppingBusyRunner {
-            throw NSError(
-                domain: "ServiceSetupManager",
-                code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "Refusing to modify \(item.runnerName) while it is actively executing a CI job without explicit approval."]
-            )
-        }
-
-        if item.action == .none {
-            if startOrReloadLaunchdService && !item.isCurrentlyRunning {
-                try startLaunchdService(plistURL: item.targetPlistURL)
-            }
-            return nil
-        }
-
         let fileManager = FileManager.default
         let runnerDir = item.runnerDirectoryURL
         let serviceFileURL = runnerDir.appendingPathComponent(".service")
@@ -286,77 +427,59 @@ public struct ServiceSetupManager: Sendable {
             backedUpServiceFileURL: backedUpServiceFileURL
         )
 
-        // 2. Ensure runsvc.sh exists and is executable in runner root (mirroring official svc.sh install)
-        let binRunsvcURL = runnerDir.appendingPathComponent("bin/runsvc.sh")
-        let rootRunsvcURL = runnerDir.appendingPathComponent("runsvc.sh")
-        if !fileManager.fileExists(atPath: rootRunsvcURL.path),
-           fileManager.fileExists(atPath: binRunsvcURL.path) {
-            try fileManager.copyItem(at: binRunsvcURL, to: rootRunsvcURL)
-        }
-        if fileManager.fileExists(atPath: rootRunsvcURL.path) {
-            try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: rootRunsvcURL.path)
-        }
-
-        // 3. Ensure ~/Library/Logs/<SVC_NAME> and ~/Library/LaunchAgents exist
         let serviceLogDir = logsRootDirectoryURL.appendingPathComponent(item.serviceName, isDirectory: true)
-        try fileManager.createDirectory(at: serviceLogDir, withIntermediateDirectories: true)
-        try fileManager.createDirectory(at: plistURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-
-        // 4. Construct or merge LaunchAgent plist dictionary preserving official runner fields
         var plistDict = loadOrRenderBasePlist(for: item, runnerDir: runnerDir, serviceLogDir: serviceLogDir)
-        plistDict["Label"] = item.serviceName
-        plistDict["ProgramArguments"] = [rootRunsvcURL.path]
-        plistDict["WorkingDirectory"] = runnerDir.path
+
+        if item.action != .updateSupervisionPolicy {
+            // Prepare the service script and required paths for a new or repaired installation.
+            let binRunsvcURL = runnerDir.appendingPathComponent("bin/runsvc.sh")
+            let rootRunsvcURL = runnerDir.appendingPathComponent("runsvc.sh")
+            let canonicalRunner = runnerDir.resolvingSymlinksInPath().path
+            guard rootRunsvcURL.resolvingSymlinksInPath().path == canonicalRunner + "/runsvc.sh" else {
+                throw Self.setupError("The runner service script must be inside the runner directory.")
+            }
+            if !fileManager.fileExists(atPath: rootRunsvcURL.path),
+               binRunsvcURL.resolvingSymlinksInPath().path == canonicalRunner + "/bin/runsvc.sh",
+               fileManager.fileExists(atPath: binRunsvcURL.path) {
+                try fileManager.copyItem(at: binRunsvcURL, to: rootRunsvcURL)
+            }
+            guard fileManager.fileExists(atPath: rootRunsvcURL.path) else {
+                throw Self.setupError("The runner service script is missing.")
+            }
+            try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: rootRunsvcURL.path)
+            try fileManager.createDirectory(at: serviceLogDir, withIntermediateDirectories: true)
+            try fileManager.createDirectory(at: plistURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+            let existingArgs = plistDict["ProgramArguments"] as? [String] ?? []
+            plistDict["Label"] = item.serviceName
+            plistDict.removeValue(forKey: "Program")
+            plistDict["ProgramArguments"] = [rootRunsvcURL.path] + existingArgs.dropFirst()
+            plistDict["WorkingDirectory"] = runnerDir.path
+            plistDict["StandardOutPath"] = plistDict["StandardOutPath"] ?? serviceLogDir.appendingPathComponent("stdout.log").path
+            plistDict["StandardErrorPath"] = plistDict["StandardErrorPath"] ?? serviceLogDir.appendingPathComponent("stderr.log").path
+            var environment = (plistDict["EnvironmentVariables"] as? [String: Any]) ?? [:]
+            environment["ACTIONS_RUNNER_SVC"] = environment["ACTIONS_RUNNER_SVC"] ?? "1"
+            plistDict["EnvironmentVariables"] = environment
+            plistDict["ProcessType"] = plistDict["ProcessType"] ?? "Interactive"
+            plistDict["SessionCreate"] = plistDict["SessionCreate"] ?? true
+        }
         plistDict["RunAtLoad"] = true
         plistDict["KeepAlive"] = true
         plistDict["ThrottleInterval"] = 30
 
-        if plistDict["StandardOutPath"] == nil {
-            plistDict["StandardOutPath"] = serviceLogDir.appendingPathComponent("stdout.log").path
-        }
-        if plistDict["StandardErrorPath"] == nil {
-            plistDict["StandardErrorPath"] = serviceLogDir.appendingPathComponent("stderr.log").path
-        }
-        var envVars = (plistDict["EnvironmentVariables"] as? [String: String]) ?? [:]
-        envVars["ACTIONS_RUNNER_SVC"] = "1"
-        plistDict["EnvironmentVariables"] = envVars
-        if plistDict["ProcessType"] == nil {
-            plistDict["ProcessType"] = "Interactive"
-        }
-        if plistDict["SessionCreate"] == nil {
-            plistDict["SessionCreate"] = true
-        }
-
-        // 5. Serialize and validate plist before writing
         let plistData = try PropertyListSerialization.data(fromPropertyList: plistDict, format: .xml, options: 0)
         try Self.validatePlistData(plistData, expectedServiceName: item.serviceName, expectedWorkingDir: runnerDir.path)
-
         try plistData.write(to: plistURL, options: .atomic)
 
-        // 6. Write .service file containing the authoritative plist path
-        let serviceFileContent = plistURL.path + "\n"
-        try serviceFileContent.write(to: serviceFileURL, atomically: true, encoding: .utf8)
-
-        // 7. Optionally reload/start service via /bin/launchctl
-        if startOrReloadLaunchdService {
-            if item.isCurrentlyRunning {
-                _ = try? runLaunchctl(arguments: ["unload", plistURL.path])
+        if item.action != .updateSupervisionPolicy {
+            do {
+                try (plistURL.path + "\n").write(to: serviceFileURL, atomically: true, encoding: .utf8)
+            } catch {
+                try rollback(using: backup)
+                throw error
             }
-            try startLaunchdService(plistURL: plistURL)
         }
-
         return backup
-    }
-
-    public func startLaunchdService(plistURL: URL) throws {
-        let result = try runLaunchctl(arguments: ["load", "-w", plistURL.path])
-        if result.exitCode != 0 {
-            throw NSError(
-                domain: "ServiceSetupManager",
-                code: Int(result.exitCode),
-                userInfo: [NSLocalizedDescriptionKey: "Failed to load LaunchAgent \(plistURL.lastPathComponent): \(result.stderr)"]
-            )
-        }
     }
 
     public func rollback(using backup: ServiceSetupBackup) throws {
@@ -394,7 +517,10 @@ public struct ServiceSetupManager: Sendable {
         guard (obj["Label"] as? String) == expectedServiceName else {
             throw NSError(domain: "ServiceSetupManager", code: 3, userInfo: [NSLocalizedDescriptionKey: "LaunchAgent Label does not match expected service name."])
         }
-        guard (obj["WorkingDirectory"] as? String) == expectedWorkingDir else {
+        let workingDirectory = (obj["WorkingDirectory"] as? String).map {
+            URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath).standardizedFileURL.resolvingSymlinksInPath()
+        }
+        guard workingDirectory?.path == URL(fileURLWithPath: expectedWorkingDir).resolvingSymlinksInPath().path else {
             throw NSError(domain: "ServiceSetupManager", code: 4, userInfo: [NSLocalizedDescriptionKey: "LaunchAgent WorkingDirectory does not match runner directory."])
         }
         guard (obj["RunAtLoad"] as? Bool) == true, (obj["KeepAlive"] as? Bool) == true else {
@@ -407,26 +533,22 @@ public struct ServiceSetupManager: Sendable {
 
     // MARK: - Helpers
 
-    private func runLaunchctl(arguments: [String]) throws -> (exitCode: Int32, stdout: String, stderr: String) {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-        process.arguments = arguments
+    private func isSafeTarget(_ item: RunnerServiceSetupPlanItem) -> Bool {
+        RunnerServiceLifecycle.validatedTarget(
+            item.targetPlistURL, serviceName: item.serviceName, in: launchAgentsDirectoryURL
+        ) != nil
+    }
 
-        let outPipe = Pipe()
-        let errPipe = Pipe()
-        process.standardOutput = outPipe
-        process.standardError = errPipe
+    private static func plistIsDisabled(_ url: URL) -> Bool {
+        guard let data = try? Data(contentsOf: url),
+              let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] else {
+            return false
+        }
+        return plist["Disabled"] as? Bool == true
+    }
 
-        try process.run()
-        let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
-        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-
-        return (
-            process.terminationStatus,
-            String(data: outData, encoding: .utf8) ?? "",
-            String(data: errData, encoding: .utf8) ?? ""
-        )
+    private static func setupError(_ message: String) -> NSError {
+        NSError(domain: "ServiceSetupManager", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
     }
 
     private func loadOrRenderBasePlist(

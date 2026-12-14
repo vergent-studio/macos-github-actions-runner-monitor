@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Parsed evidence from a runner's diagnostic and service logs.
@@ -23,6 +24,7 @@ public struct RunnerLogSnapshot: Sendable, Equatable {
     public let recentJobEvents: [RunnerJobInfo]
     public let logAccessError: String?
     public let registrationRejectedAt: Date?
+    public let isManualSession: Bool
 
     public init(
         hasRunSessionLog: Bool = false,
@@ -45,7 +47,8 @@ public struct RunnerLogSnapshot: Sendable, Equatable {
         observedStdoutRestarts: Int = 0,
         recentJobEvents: [RunnerJobInfo] = [],
         logAccessError: String? = nil,
-        registrationRejectedAt: Date? = nil
+        registrationRejectedAt: Date? = nil,
+        isManualSession: Bool = false
     ) {
         self.hasRunSessionLog = hasRunSessionLog
         self.sessionLogURL = sessionLogURL
@@ -68,6 +71,7 @@ public struct RunnerLogSnapshot: Sendable, Equatable {
         self.recentJobEvents = recentJobEvents
         self.logAccessError = logAccessError
         self.registrationRejectedAt = registrationRejectedAt
+        self.isManualSession = isManualSession
     }
 }
 
@@ -79,6 +83,7 @@ public final class RunnerLogReader: @unchecked Sendable {
         let inode: UInt64
         let size: UInt64
         let modificationDate: Date?
+        let limit: Int
         let cachedTailText: String
     }
 
@@ -93,23 +98,24 @@ public final class RunnerLogReader: @unchecked Sendable {
     public func readSnapshot(for candidate: DiscoveredRunnerCandidate) -> RunnerLogSnapshot {
         let runnerLogs = candidate.diagnosticLogURLs.filter { $0.lastPathComponent.hasPrefix("Runner_") }
 
-        var selectedLogURL: URL?
-        var selectedLogText: String?
+        var selectedLog: (url: URL, head: String, tail: String, startedAt: Date?)?
         var accessError: String?
 
-        // Find the most recent `Runner_*.log` that represents a `run` session (skip `configure`-only logs)
-        logSearchLoop: for logURL in runnerLogs.prefix(6) {
-            switch readBoundedTail(of: logURL, maxBytes: maxTailBytes) {
-            case .success(let content):
-                if Self.isConfigureOnlyLog(content) {
-                    continue logSearchLoop
-                }
-                selectedLogURL = logURL
-                selectedLogText = content
-                break logSearchLoop
+        // An older session can flush output after its replacement starts. Use the
+        // first diagnostic timestamp, with discovery order breaking ties.
+        for url in runnerLogs.prefix(6) {
+            let head = (try? Self.readHead(of: url, maxBytes: 8 * 1024)) ?? ""
+            let startedAt = Self.firstDiagnosticTimestamp(in: head)
+            if let selectedLog, (startedAt ?? .distantPast) <= (selectedLog.startedAt ?? .distantPast) {
+                continue
+            }
+            switch readBoundedTail(of: url, maxBytes: maxTailBytes) {
+            case .success(let tail):
+                guard !Self.isConfigureOnlyLog(head.isEmpty ? tail : head) else { continue }
+                selectedLog = (url, head, tail, startedAt ?? Self.firstDiagnosticTimestamp(in: tail))
             case .failure(let error):
                 if accessError == nil {
-                    accessError = "Unable to read \(logURL.lastPathComponent): \(error.localizedDescription)"
+                    accessError = "Unable to read \(url.lastPathComponent): \(error.localizedDescription)"
                 }
             }
         }
@@ -122,7 +128,7 @@ public final class RunnerLogReader: @unchecked Sendable {
         var observedStdoutRestarts = 0
 
         if let stdoutURL = candidate.serviceConfig?.standardOutURL,
-           FileManager.default.fileExists(atPath: stdoutURL.path),
+           Self.outputMayBelongToSession(stdoutURL, startedAt: selectedLog?.startedAt),
            case .success(let stdoutText) = readBoundedTail(of: stdoutURL, maxBytes: 128 * 1024) {
             let stdoutInfo = Self.parseServiceStdout(stdoutText)
             listenerPID = stdoutInfo.listenerPID
@@ -133,7 +139,7 @@ public final class RunnerLogReader: @unchecked Sendable {
         }
 
         if let stderrURL = candidate.serviceConfig?.standardErrorURL,
-           FileManager.default.fileExists(atPath: stderrURL.path),
+           Self.outputMayBelongToSession(stderrURL, startedAt: selectedLog?.startedAt),
            case .success(let stderrText) = readBoundedTail(of: stderrURL, maxBytes: 64 * 1024) {
             let trimmed = stderrText.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty, let lastLine = trimmed.components(separatedBy: .newlines).last {
@@ -148,7 +154,7 @@ public final class RunnerLogReader: @unchecked Sendable {
             }
         }
 
-        guard let logURL = selectedLogURL, let logText = selectedLogText else {
+        guard let selectedLog else {
             return RunnerLogSnapshot(
                 hasRunSessionLog: false,
                 listenerPID: listenerPID,
@@ -160,12 +166,10 @@ public final class RunnerLogReader: @unchecked Sendable {
             )
         }
 
-        // Also read the head of the selected log (first 8 KB) to get session start time and version if the file was larger than maxTailBytes
-        let headText = (try? Self.readHead(of: logURL, maxBytes: 8 * 1024)) ?? ""
         return Self.parseRunnerDiagnosticLog(
-            headText: headText,
-            tailText: logText,
-            logURL: logURL,
+            headText: selectedLog.head,
+            tailText: selectedLog.tail,
+            logURL: selectedLog.url,
             listenerPID: listenerPID,
             isServiceRetryingInStdout: isServiceRetrying,
             isServiceFatalFailureInStdout: isServiceFatalFailure,
@@ -173,6 +177,21 @@ public final class RunnerLogReader: @unchecked Sendable {
             observedStdoutRestarts: observedStdoutRestarts,
             logAccessError: accessError
         )
+    }
+
+    private static func firstDiagnosticTimestamp(in text: String) -> Date? {
+        for line in text.split(separator: "\n").prefix(40) {
+            if let time = parseBracketedDiagnosticLine(String(line))?.timestamp { return time }
+        }
+        return nil
+    }
+
+    private static func outputMayBelongToSession(_ url: URL, startedAt: Date?) -> Bool {
+        let resolved = url.resolvingSymlinksInPath()
+        guard let values = try? resolved.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey]),
+              values.isRegularFile == true else { return false }
+        guard let startedAt, let modifiedAt = values.contentModificationDate else { return true }
+        return modifiedAt >= startedAt
     }
 
     /// Reads and redacts log entries for the bounded log viewer.
@@ -231,7 +250,9 @@ public final class RunnerLogReader: @unchecked Sendable {
         let fileManager = FileManager.default
 
         do {
-            let attrs = try fileManager.attributesOfItem(atPath: path)
+            let attrs = try fileManager.attributesOfItem(atPath: fileURL.resolvingSymlinksInPath().path)
+            guard attrs[.type] as? FileAttributeType == .typeRegular else { throw CocoaError(.fileReadUnsupportedScheme) }
+            let limit = max(1024, maxBytes)
             let inode = (attrs[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
             let fileSize = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
             let modDate = attrs[.modificationDate] as? Date
@@ -240,26 +261,27 @@ public final class RunnerLogReader: @unchecked Sendable {
             if let cached = fileCursors[path],
                cached.inode == inode,
                cached.size == fileSize,
-               cached.modificationDate == modDate {
+               cached.modificationDate == modDate,
+               cached.limit == limit {
                 let text = cached.cachedTailText
                 lock.unlock()
                 return .success(text)
             }
             lock.unlock()
 
-            let handle = try FileHandle(forReadingFrom: fileURL)
+            let handle = try Self.openRegularLog(fileURL)
             defer {
                 try? handle.close()
             }
 
-            let readLimit = UInt64(max(1024, maxBytes))
+            let readLimit = UInt64(limit)
             var startOffset: UInt64 = 0
             if fileSize > readLimit {
                 startOffset = fileSize - readLimit
                 try handle.seek(toOffset: startOffset)
             }
 
-            let data = try handle.readToEnd() ?? Data()
+            let data = try handle.read(upToCount: Int(fileSize - startOffset)) ?? Data()
             var text = String(decoding: data, as: UTF8.self)
 
             // If we seeked into the middle of the file, drop the partial first line
@@ -272,6 +294,7 @@ public final class RunnerLogReader: @unchecked Sendable {
                 inode: inode,
                 size: fileSize,
                 modificationDate: modDate,
+                limit: limit,
                 cachedTailText: text
             )
             lock.unlock()
@@ -285,8 +308,20 @@ public final class RunnerLogReader: @unchecked Sendable {
         }
     }
 
+    // Nonblocking open avoids hanging if a regular log is replaced by a pipe.
+    static func openRegularLog(_ url: URL) throws -> FileHandle {
+        let fd = Darwin.open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+            Darwin.close(fd)
+            throw CocoaError(.fileReadUnsupportedScheme)
+        }
+        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    }
+
     private static func readHead(of fileURL: URL, maxBytes: Int) throws -> String {
-        let handle = try FileHandle(forReadingFrom: fileURL)
+        let handle = try openRegularLog(fileURL)
         defer { try? handle.close() }
         let data = try handle.read(upToCount: maxBytes) ?? Data()
         return String(decoding: data, as: UTF8.self)
@@ -330,6 +365,8 @@ public final class RunnerLogReader: @unchecked Sendable {
         var lastErrorMessage: String?
         var lastErrorAt: Date?
         var registrationRejectedAt: Date?
+        let isManualSession = headText.contains("Set runner startup type - Manual") ||
+            tailText.contains("Set runner startup type - Manual")
 
         // Inspect head lines for initial timestamp & version
         if !headText.isEmpty {
@@ -462,7 +499,8 @@ public final class RunnerLogReader: @unchecked Sendable {
             observedStdoutRestarts: observedStdoutRestarts,
             recentJobEvents: recentJobEvents,
             logAccessError: logAccessError,
-            registrationRejectedAt: registrationRejectedAt
+            registrationRejectedAt: registrationRejectedAt,
+            isManualSession: isManualSession
         )
     }
 

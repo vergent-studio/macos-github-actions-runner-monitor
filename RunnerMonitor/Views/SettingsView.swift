@@ -36,10 +36,10 @@ public struct SettingsView: View {
         .alert("Configure LaunchAgent Supervision?", isPresented: $showConfirmSupervisionSetup) {
             Button("Cancel", role: .cancel) {}
             Button("Apply & Start Services") {
-                appState.applyServiceSupervisionSetup(startServices: true)
+                Task { await appState.applyServiceSupervisionSetup() }
             }
         } message: {
-            Text("This will back up existing LaunchAgent files, configure RunAtLoad, KeepAlive, and ThrottleInterval (30s) in ~/Library/LaunchAgents, and load the runner services.")
+            Text("This backs up existing LaunchAgent files, configures RunAtLoad, KeepAlive, and a 30-second throttle, and starts eligible services. launchd can then recover them when Runner Monitor is closed.")
         }
     }
 
@@ -107,6 +107,11 @@ public struct SettingsView: View {
                                 .font(.system(size: 10))
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
+                            if let result = appState.setupActionResults[item.id] {
+                                Text(result.message)
+                                    .font(.system(size: 11, weight: .medium))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                         .padding(.vertical, 3)
                     }
@@ -122,13 +127,14 @@ public struct SettingsView: View {
                         }
                         .controlSize(.small)
                         .disabled(appState.setupPlanItems.allSatisfy { $0.action == .skipNotConfigured })
-                    }
-                }
 
-                if let statusMsg = appState.setupStatusMessage {
-                    Text(statusMsg)
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.secondary)
+                        if appState.isApplyingSupervisionSetup {
+                            ProgressView()
+                                .controlSize(.small)
+                                .accessibilityLabel("Configuring service supervision")
+                        }
+                    }
+                    .disabled(appState.isApplyingSupervisionSetup)
                 }
             }
         }
@@ -178,7 +184,7 @@ public struct SettingsView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Toggle("Runner failure", isOn: $appState.notifyOnFailures)
                     .font(.system(size: 12))
-                Toggle("Automatic recovery / restart", isOn: $appState.notifyOnRestarts)
+                Toggle("Notify when a runner service restarts", isOn: $appState.notifyOnRestarts)
                     .font(.system(size: 12))
                 Toggle("Job start & completion", isOn: $appState.notifyOnJobs)
                     .font(.system(size: 12))
