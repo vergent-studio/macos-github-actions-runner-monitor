@@ -128,6 +128,8 @@ Open **Manage Runners** and use **GitHub accounts and registration** to refresh 
 
 Install [GitHub CLI](https://cli.github.com/) if it is unavailable. **Connect account…** starts its browser/device sign-in flow and displays the one-time instructions. Complete sign-in in your browser, or choose **Cancel sign-in**. Each subsequent API request uses the selected identity without switching the global GitHub CLI account. Organization membership can be listed even when runner-management access is denied, so the target inventory reports permission failures separately.
 
+Use **Runner labels, group, and management account** for a selected local runner to load its current registration, edit custom labels, choose an available organization group, or select the account used to manage that runner. Review and apply the changes, then inspect the verified outcome. System labels are preserved, and these GitHub metadata updates allow the service to continue running. The chosen account is saved per local registration after verification. If part of an update fails, the result identifies completed steps and explains how to reload and retry.
+
 Local discovery, status, diagnostics, and existing recovery controls remain available independently of management authentication.
 
 ---

@@ -21,6 +21,7 @@ public enum SetupPlanScanState: Sendable, Equatable {
 public final class AppState {
     // MARK: - Observable State
 
+    public let metadata: RunnerMetadataState
     public let github: GitHubManagementState
     public var runners: [Runner] = []
     public var aggregateStatus: AggregateRunnerStatus = .unknown
@@ -184,6 +185,7 @@ public final class AppState {
         setupBackupRootURL: URL = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/RunnerMonitor/Backups", isDirectory: true)
     ) {
+        self.metadata = RunnerMetadataState(userDefaults: userDefaults)
         self.github = GitHubManagementState(provider: githubProvider)
         self.setupPlanLoader = setupPlanLoader
         self.userDefaults = userDefaults

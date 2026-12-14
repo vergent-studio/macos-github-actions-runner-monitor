@@ -77,6 +77,7 @@ public struct RunnerManagementView: View {
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(8)
                                 }
+                                RunnerMetadataEditorView(appState: appState, runner: runner).id("metadata-\(runner.id)")
                                 RunnerSupervisionEditorView(appState: appState, runner: runner)
                                     .id(runner.id)
                                 RunnerRow(
