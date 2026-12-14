@@ -21,6 +21,7 @@ public final class AppState {
     public var setupStatusMessage: String?
     public private(set) var serviceActionResults: [String: RunnerServiceActionResult] = [:]
     public private(set) var isRestartingAll = false
+    public private(set) var restartAllResults: [String: RunnerServiceActionResult] = [:]
 
     public var serviceActionRunnerIDs: Set<String> {
         Set(reservedServiceActions.keys)
@@ -326,13 +327,12 @@ public final class AppState {
         // Own every target before awaiting readiness for the first runner.
         let rootURL = discoveryRootURL
         var reservedRunners: [Runner] = []
-        var results: [String: RunnerServiceActionResult] = [:]
+        restartAllResults = [:]
         for runner in runners {
             if reserveServiceAction(for: runner.id, serviceName: runner.serviceConfig?.serviceName) {
                 reservedRunners.append(runner)
             } else {
-                serviceActionResults[runner.id] = Self.serviceActionAlreadyInProgress
-                results[runner.id] = Self.serviceActionAlreadyInProgress
+                restartAllResults[runner.id] = Self.serviceActionAlreadyInProgress
             }
         }
         defer {
@@ -341,12 +341,12 @@ public final class AppState {
         }
 
         for runner in reservedRunners {
-            results[runner.id] = await restartReservedRunner(
+            restartAllResults[runner.id] = await restartReservedRunner(
                 runner.id, serviceName: runner.serviceConfig?.serviceName, in: rootURL
             )
         }
         await performRefresh()
-        return results
+        return restartAllResults
     }
 
     @discardableResult

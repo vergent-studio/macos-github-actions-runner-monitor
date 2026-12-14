@@ -1480,6 +1480,41 @@ struct RunnerMonitorTests {
         #expect(app.runners.first { $0.id == second.runnerDir.path }?.status == .busy)
     }
 
+    @Test("Restart All retains its skip after an individual restart finishes")
+    @MainActor
+    func dashboardKeepsBatchAndIndividualResults() async throws {
+        let temp = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let fixture = try restartFixture(in: temp)
+        let launchd = LifecycleLaunchdMock(snapshots: [
+            fixture.serviceName: LaunchdServiceSnapshot(serviceName: fixture.serviceName, isLoaded: true)
+        ]) { mock, operation in
+            mock.setStatus(.init(
+                serviceName: operation.serviceName, isLoaded: true, pid: 1001, processStartedAt: Date()
+            ))
+        }
+        let app = try serviceActionApp(in: temp, launchAgents: fixture.launchAgents, launchd: launchd)
+        await app.performRefresh()
+        let id = fixture.runnerDir.path
+        let individual = Task { await app.restartRunner(id) }
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(1))
+        while launchd.kickstarts.isEmpty && clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(!launchd.kickstarts.isEmpty)
+
+        let skip = RunnerServiceActionResult.skipped("A service action is already in progress.")
+        #expect(await app.restartAllRunners() == [id: skip])
+        try Self.writeListenerLog(in: fixture.runnerDir, file: "Runner_replacement.log", at: Date(), messages: [
+            "INFO Terminal] WRITE LINE: Listening for Jobs"
+        ])
+        #expect(await individual.value == .recovered)
+        #expect(app.serviceActionResults[id] == .recovered)
+        #expect(app.restartAllResults[id] == skip)
+        #expect(launchd.kickstarts.count == 1)
+    }
+
     @Test("Read-only verification of live ~/actions-runners installations if present")
     func readOnlyLiveRunnersVerification() throws {
         let liveRoot = FileManager.default.homeDirectoryForCurrentUser
