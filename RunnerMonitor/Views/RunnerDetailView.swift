@@ -202,7 +202,7 @@ public struct RunnerDetailView: View {
             }
             .padding(14)
         }
-        .frame(height: 400)
+        .frame(height: RunnerWindowSizing.preferredContentHeight)
     }
 
     @ViewBuilder

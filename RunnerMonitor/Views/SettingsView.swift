@@ -1,63 +1,29 @@
 import SwiftUI
 import AppKit
 
-/// Settings view embedded inside the menu bar window.
+/// Application-wide preferences hosted in the standalone management window.
 public struct SettingsView: View {
     @Bindable var appState: AppState
-    public let onBack: () -> Void
-    @State private var showConfirmSupervisionSetup: Bool = false
 
-    public init(appState: AppState, onBack: @escaping () -> Void) {
+    public init(appState: AppState) {
         self.appState = appState
-        self.onBack = onBack
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            headerBar
-            Divider()
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    discoverySection
-                    supervisionSetupSection
-                    pollingSection
-                    startupSection
-                    notificationsSection
-                    diagnosticsSection
-                }
-                .padding(12)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                Text("App Settings")
+                    .font(.largeTitle.bold())
+                discoverySection
+                pollingSection
+                startupSection
+                notificationsSection
+                diagnosticsSection
             }
-            .frame(height: 420)
+            .frame(maxWidth: 760)
+            .padding(24)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-        .onAppear {
-            appState.refreshSetupPlan()
-        }
-        .alert("Configure LaunchAgent Supervision?", isPresented: $showConfirmSupervisionSetup) {
-            Button("Cancel", role: .cancel) {}
-            Button("Apply & Start Services") {
-                Task { await appState.applyServiceSupervisionSetup() }
-            }
-        } message: {
-            Text("This backs up existing LaunchAgent files, configures RunAtLoad, KeepAlive, and a 30-second throttle, and starts eligible services. launchd can then recover them when Runner Monitor is closed.")
-        }
-    }
-
-    private var headerBar: some View {
-        HStack(spacing: 8) {
-            Button(action: onBack) {
-                Label("Back", systemImage: "chevron.left")
-                    .font(.system(size: 12, weight: .medium))
-            }
-            .buttonStyle(.plain)
-
-            Text("Settings")
-                .font(.system(size: 13, weight: .semibold))
-
-            Spacer()
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
     }
 
     private var discoverySection: some View {
@@ -81,61 +47,6 @@ public struct SettingsView: View {
                 Text("Runner Monitor scans child directories matching runner-* in read-only mode.")
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private var supervisionSetupSection: some View {
-        settingsCard(title: "Service Supervision Setup (LaunchAgent)") {
-            VStack(alignment: .leading, spacing: 8) {
-                if appState.setupPlanItems.isEmpty {
-                    Text("No runner directories discovered for service supervision.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(appState.setupPlanItems) { item in
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack {
-                                Text(item.runnerName)
-                                    .font(.system(size: 11, weight: .semibold))
-                                Spacer()
-                                Text(item.action.rawValue)
-                                    .font(.system(size: 10, weight: .medium))
-                                    .foregroundStyle(item.action == .none ? .green : .orange)
-                            }
-                            Text(item.explanation)
-                                .font(.system(size: 10))
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                            if let result = appState.setupActionResults[item.id] {
-                                Text(result.message)
-                                    .font(.system(size: 11, weight: .medium))
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        .padding(.vertical, 3)
-                    }
-
-                    HStack(spacing: 8) {
-                        Button("Inspect Plan") {
-                            appState.refreshSetupPlan()
-                        }
-                        .controlSize(.small)
-
-                        Button("Configure & Start LaunchAgents…") {
-                            showConfirmSupervisionSetup = true
-                        }
-                        .controlSize(.small)
-                        .disabled(appState.setupPlanItems.allSatisfy { $0.action == .skipNotConfigured })
-
-                        if appState.isApplyingSupervisionSetup {
-                            ProgressView()
-                                .controlSize(.small)
-                                .accessibilityLabel("Configuring service supervision")
-                        }
-                    }
-                    .disabled(appState.isApplyingSupervisionSetup)
-                }
             }
         }
     }

@@ -229,6 +229,95 @@ struct RunnerMonitorTests {
         return (runnerDir.resolvingSymlinksInPath(), serviceName, plistURL)
     }
 
+    @Test("Setup inspection completes visibly even when the plan is unchanged")
+    @MainActor
+    func setupPlanRefreshReportsCompletion() async throws {
+        let temp = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let preferences = try #require(UserDefaults(suiteName: UUID().uuidString))
+        preferences.set(temp.path, forKey: "RunnerMonitor.discoveryRootPath")
+        preferences.set(10.0, forKey: "RunnerMonitor.refreshIntervalSeconds")
+        preferences.set(500, forKey: "RunnerMonitor.maxDisplayedLogLines")
+        preferences.set(false, forKey: "RunnerMonitor.notifyOnFailures")
+        preferences.set(false, forKey: "RunnerMonitor.notifyOnRestarts")
+        preferences.set(false, forKey: "RunnerMonitor.notifyOnJobs")
+        let app = AppState(userDefaults: preferences, autoStartLoop: false)
+        await app.performSetupPlanRefresh()
+        #expect(app.setupPlanItems.isEmpty)
+        #expect(app.setupPlanScanState == .completed)
+        let firstCompletion = try #require(app.lastSetupPlanRefreshAt)
+        await app.performSetupPlanRefresh()
+        #expect(app.setupPlanScanState == .completed)
+        #expect(try #require(app.lastSetupPlanRefreshAt) >= firstCompletion)
+        app.showManagement(.settings)
+        #expect(app.managementDestination == .settings)
+        #expect(app.discoveryRootPath == temp.path)
+        #expect(app.refreshIntervalSeconds == 10)
+        #expect(app.maxDisplayedLogLines == 500)
+        #expect(!app.notifyOnFailures && !app.notifyOnRestarts && !app.notifyOnJobs)
+    }
+
+    @Test("Management navigation preserves preferences and selects a warning's runner")
+    @MainActor
+    func managementNavigationSelectsAffectedRunner() async throws {
+        let temp = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let fixture = try restartFixture(in: temp)
+        let launchd = LifecycleLaunchdMock(snapshots: [:])
+        let app = try serviceActionApp(in: temp, launchAgents: fixture.launchAgents, launchd: launchd)
+        await app.performRefresh()
+        app.showManagement(.runners, runnerID: fixture.runnerDir.path)
+        #expect(app.managementDestination == .runners)
+        #expect(app.selectedManagementRunnerID == fixture.runnerDir.path)
+        app.showManagement(.settings)
+        #expect(app.managementDestination == .settings)
+        app.showManagement(.runners)
+        #expect(app.selectedManagementRunnerID == fixture.runnerDir.path)
+        #expect(app.discoveryRootPath == temp.path)
+        #expect(launchd.kickstarts.isEmpty)
+    }
+
+    @Test("Setup inspection distinguishes a missing root from an empty plan")
+    @MainActor
+    func setupPlanRefreshReportsAccessFailure() async throws {
+        let temp = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let preferences = try #require(UserDefaults(suiteName: UUID().uuidString))
+        preferences.set(temp.appendingPathComponent("missing").path, forKey: "RunnerMonitor.discoveryRootPath")
+        let app = AppState(userDefaults: preferences, autoStartLoop: false)
+        await app.performSetupPlanRefresh()
+        guard case .failed(let reason) = app.setupPlanScanState else {
+            Issue.record("A missing discovery directory should report an inspection failure.")
+            return
+        }
+        #expect(!reason.isEmpty)
+        #expect(app.lastSetupPlanRefreshAt == nil)
+        #expect(app.setupPlanItems.isEmpty)
+    }
+
+    @Test("A superseded setup scan cannot replace the latest completion")
+    @MainActor
+    func setupPlanRefreshDiscardsSupersededResult() async throws {
+        let preferences = try #require(UserDefaults(suiteName: UUID().uuidString))
+        let gate = SetupPlanInspectionGate()
+        let app = AppState(userDefaults: preferences, autoStartLoop: false, setupPlanLoader: { _ in
+            try await gate.read()
+        })
+        let first = Task { await app.performSetupPlanRefresh() }
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(1))
+        while await gate.callCount == 0 && clock.now < deadline { await Task.yield() }
+        try #require(await gate.callCount == 1)
+        #expect(app.setupPlanScanState == .scanning)
+        await app.performSetupPlanRefresh()
+        #expect(app.setupPlanScanState == .completed)
+        let newestCompletion = try #require(app.lastSetupPlanRefreshAt)
+        await gate.finishFirst()
+        await first.value
+        #expect(app.setupPlanScanState == .completed)
+        #expect(app.lastSetupPlanRefreshAt == newestCompletion)
+    }
+
     @Test("Dashboard starts only the selected loaded, stopped runner and Refresh is read-only")
     @MainActor
     func dashboardStartsLoadedStoppedRunner() async throws {
@@ -2098,5 +2187,24 @@ extension RunnerMonitorTests {
         [2026-10-15 \(loggedAt)Z INFO JobRunner] Job ID \(jobID)
 
         """
+    }
+}
+
+private actor SetupPlanInspectionGate {
+    private(set) var callCount = 0
+    private var firstCompletion: CheckedContinuation<Void, Never>?
+
+    func read() async throws -> [RunnerServiceSetupPlanItem] {
+        callCount += 1
+        if callCount == 1 {
+            await withCheckedContinuation { firstCompletion = $0 }
+            throw NSError(domain: "InspectionFixture", code: 1, userInfo: [NSLocalizedDescriptionKey: "Earlier inspection failed."])
+        }
+        return []
+    }
+
+    func finishFirst() {
+        firstCompletion?.resume()
+        firstCompletion = nil
     }
 }

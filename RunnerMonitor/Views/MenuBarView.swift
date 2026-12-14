@@ -3,7 +3,8 @@ import SwiftUI
 
 public struct MenuBarView: View {
     @Bindable var appState: AppState
-    @State private var showingSettings: Bool = false
+    @Environment(\.openWindow) private var openWindow
+    @State private var dashboardContentHeight: CGFloat = 120
 
     public init(appState: AppState) {
         self.appState = appState
@@ -11,12 +12,7 @@ public struct MenuBarView: View {
 
     public var body: some View {
         Group {
-            if showingSettings {
-                SettingsView(
-                    appState: appState,
-                    onBack: { showingSettings = false }
-                )
-            } else if let selectedRunner = appState.selectedRunner {
+            if let selectedRunner = appState.selectedRunner {
                 RunnerDetailView(
                     runner: selectedRunner,
                     events: appState.recentEvents.filter { $0.runnerId == selectedRunner.id },
@@ -75,23 +71,33 @@ public struct MenuBarView: View {
 
             Divider()
 
-            if appState.runners.count > 5 {
-                ScrollView {
-                    dashboardBodyContent
-                }
-                .frame(height: 380)
-            } else {
+            ScrollView {
                 dashboardBodyContent
+                    .background {
+                        GeometryReader { geometry in
+                            Color.clear.preference(key: DashboardHeightKey.self, value: geometry.size.height)
+                        }
+                    }
             }
+            .frame(height: min(max(120, dashboardContentHeight), RunnerWindowSizing.preferredContentHeight))
+            .onPreferenceChange(DashboardHeightKey.self) { dashboardContentHeight = $0 }
 
             Divider()
 
             // Footer
             HStack {
                 Button {
-                    showingSettings = true
+                    showManagement(.settings)
                 } label: {
                     Label("Settings", systemImage: "gearshape")
+                        .font(.caption)
+                }
+                .buttonStyle(.borderless)
+
+                Button {
+                    showManagement(.runners)
+                } label: {
+                    Label("Manage Runners", systemImage: "server.rack")
                         .font(.caption)
                 }
                 .buttonStyle(.borderless)
@@ -136,7 +142,7 @@ public struct MenuBarView: View {
                             onRestart: {
                                 Task { await appState.restartRunner(runner.id) }
                             },
-                            onSetup: { showingSettings = true },
+                            onSetup: { showManagement(.runners, runnerID: runner.id) },
                             onSelect: { appState.selectRunner(runner) }
                         )
                     }
@@ -205,9 +211,20 @@ public struct MenuBarView: View {
         )
     }
 
+    private func showManagement(_ destination: ManagementDestination, runnerID: String? = nil) {
+        appState.showManagement(destination, runnerID: runnerID)
+        openWindow(id: RunnerManagementView.windowID)
+        NSApplication.shared.activate(ignoringOtherApps: true)
+    }
+
     private static let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm:ss"
         return formatter
     }()
+}
+
+private struct DashboardHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 120
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }

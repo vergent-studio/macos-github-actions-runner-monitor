@@ -14,6 +14,12 @@ struct RunnerMonitorApp: App {
             )
         }
         .menuBarExtraStyle(.window)
+
+        Window("Runner Monitor", id: RunnerManagementView.windowID) {
+            RunnerManagementView(appState: appState)
+        }
+        .defaultSize(width: 1040, height: 760)
+        .windowResizability(.contentMinSize)
     }
 }
 
