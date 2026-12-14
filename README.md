@@ -1,6 +1,6 @@
 # Runner Monitor for macOS
 
-**Runner Monitor** is a native macOS menu bar application (Swift 6 / SwiftUI) that monitors local self-hosted GitHub Actions runners (`~/actions-runners/runner-*`), displays real-time status and job execution activity, and provides bounded log inspection and `launchd` LaunchAgent supervision setup.
+**Runner Monitor** is a native macOS menu bar application (Swift 6 / SwiftUI) that monitors local self-hosted GitHub Actions runners (`~/actions-runners/runner-*`), displays real-time status and job execution activity, and provides dashboard recovery actions, bounded log inspection, and `launchd` LaunchAgent supervision setup.
 
 Licensed under the [Apache License 2.0](LICENSE).
 
@@ -18,14 +18,21 @@ Licensed under the [Apache License 2.0](LICENSE).
   - **Yellow** (`Busy`): At least one runner is actively executing a GitHub Actions workflow job (with live elapsed timer), and all others are healthy.
   - **Red** (`Degraded`): At least one runner is stopped, restarting, failed, or not installed.
   - **Gray** (`Unknown`): No runners discovered or status cannot be determined.
+- **Dashboard Recovery**:
+  - **Restart** starts a loaded, stopped runner or restarts an idle runner. **Restart All** applies the same operation across the dashboard and reports an outcome for each runner.
+  - Rechecks activity before interrupting a service, skips busy or indeterminate runners, prevents overlapping service actions, and confirms recovery with fresh listener readiness.
+- **Active Job Context**:
+  - Displays the active repository and PR number when matching listener and Worker diagnostics provide them. Branch and tag jobs can show the repository alone.
+  - Keeps the job name and elapsed timer available when context is incomplete, and clears repository attribution across job or listener session changes.
 - **Bounded Log Viewer & Secret Redaction**:
-  - Reads only bounded log tails (`FileHandle` seek + inode/size rotation tracking) to maintain near-zero idle CPU and low memory usage.
+  - Reads bounded log heads and tails with rotation and truncation tracking for job attribution and log inspection.
   - Supports text search, log level filtering (`INFO`, `WARN`, `ERR`), source filtering (`_diag`, `stdout`, `stderr`), clipboard copy, and quick reveal in Finder.
   - Automatically redacts recognizable GitHub tokens (`ghp_`, `ghs_`, `github_pat_`), `Bearer` credentials, and pipeline token URLs before displaying or copying logs.
 - **Native macOS Supervision Setup (`launchd`)**:
-  - Inspects and configures official GitHub Actions runner LaunchAgents (`~/Library/LaunchAgents/actions.runner.*.plist`) with `RunAtLoad = true`, `KeepAlive = true`, and `ThrottleInterval = 30` so runners start automatically on login and recover from unexpected crashes without custom daemon wrappers.
+  - Inspects and configures official GitHub Actions runner LaunchAgents (`~/Library/LaunchAgents/actions.runner.*.plist`) with `RunAtLoad = true`, `KeepAlive = true`, and `ThrottleInterval = 30` so runners start automatically on login and recover from unexpected crashes.
+  - Applies the configuration to the live service, preserves unrelated LaunchAgent settings and backups, and reports setup and recovery results per runner.
 - **Local-First & Zero GitHub API Credentials**:
-  - Operates 100% locally in read-only monitoring mode. Requires no GitHub Personal Access Tokens (PATs), OAuth apps, or network polling.
+  - Monitoring and job attribution use local metadata and diagnostics. Service mutations run through explicit dashboard and setup actions. Requires no GitHub Personal Access Tokens (PATs), OAuth apps, or network polling.
 
 ---
 
@@ -52,14 +59,15 @@ RunnerMonitor/
     RunnerEvent.swift           # Transition events & log entry models
   Services/
     RunnerDiscovery.swift       # Read-only filesystem & symlink-safe discovery
-    LaunchdStatusReader.swift   # /bin/launchctl service inspection
-    RunnerLogReader.swift       # Bounded tail reader with rotation/truncation support
+    LaunchdStatusReader.swift   # /bin/launchctl service inspection & controls
+    RunnerLogReader.swift       # Bounded diagnostics, job context & log inspection
+    RunnerServiceLifecycle.swift # Activity checks, recovery & fresh readiness verification
     RunnerStatusResolver.swift  # Evidence-based status & event resolution
     SecretRedactor.swift        # Best-effort token & credential redaction
     NotificationManager.swift   # Local macOS user notifications
   Views/
     MenuBarView.swift           # Main popover dashboard & recent activity feed
-    RunnerRow.swift             # Compact status row with live job timer
+    RunnerRow.swift             # Job context, live timer & recovery controls
     RunnerDetailView.swift      # Detailed metadata, service health & Finder links
     LogViewer.swift             # Searchable, filterable bounded log viewer
     SettingsView.swift          # Root path, polling interval, notifications & setup UI
@@ -68,7 +76,7 @@ RunnerMonitor/
   Resources/
     Info.plist                  # LSUIElement menu bar agent configuration
 RunnerMonitorTests/
-  RunnerMonitorTests.swift      # 23 unit tests covering all specification scenarios
+  RunnerMonitorTests.swift      # Discovery, diagnostics & simulated service lifecycle tests
 ```
 
 ---
@@ -114,9 +122,23 @@ xcodebuild \
 
 ---
 
+## Recovering Runners from the Dashboard
+
+Choose **Restart** on a runner row to start its loaded, stopped LaunchAgent or restart its idle service. Choose **Restart All** to recover eligible runners across the dashboard. Each row shows progress and its result. The batch continues when an individual runner fails or is skipped.
+
+Activity is checked again as each runner's turn arrives. Busy runners and runners whose activity cannot be established safely are skipped with a reason. A runner reserved by another service action is also skipped. **Refresh** updates the displayed status and logs.
+
+A recovered result requires a live replacement service and readiness from its fresh listener session. A job can begin immediately after readiness. Failures and bounded readiness timeouts include an explanation. If GitHub rejects the runner registration, reconfigure that runner with GitHub before retrying. If the LaunchAgent requires installation, enabling, or repair, use **Open Settings** to reach **Service Supervision Setup**.
+
+Busy runner rows show the current repository and PR when their local listener and Worker job IDs match. The registration scope appears separately. Job names and elapsed time remain available when diagnostics omit repository or PR context.
+
+---
+
 ## Automatic Recovery & `launchd` Supervision
 
-Runner Monitor relies on macOS `launchd` (via the official GitHub Actions runner LaunchAgent in `~/Library/LaunchAgents/`) as the single supervisor for runner processes.
+Runner Monitor relies on macOS `launchd` (via the official GitHub Actions runner LaunchAgent in `~/Library/LaunchAgents/`) as the supervisor for runner processes. Once configured, automatic recovery works while Runner Monitor is closed.
+
+A runner missing automatic supervision shows an **Open Settings** action. Under **Notifications**, **Notify when a runner service restarts** controls restart notifications. Enable automatic recovery through **Service Supervision Setup**.
 
 ### Installing and Supervising a Runner Service
 
@@ -127,15 +149,9 @@ For each registered runner directory (e.g. `~/actions-runners/runner-1`):
    cd ~/actions-runners/runner-1
    ./svc.sh install
    ```
-2. Configure `RunAtLoad`, `KeepAlive`, and `ThrottleInterval` (`30` seconds) either from **Runner Monitor → Settings → Service Supervision Setup → Configure & Start LaunchAgents…** or via `PlistBuddy`:
-   ```bash
-   PLIST_PATH=$(cat ~/actions-runners/runner-1/.service | tr -d '\r\n')
-   /usr/libexec/PlistBuddy -c "Set :RunAtLoad true" "$PLIST_PATH" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :RunAtLoad bool true" "$PLIST_PATH"
-   /usr/libexec/PlistBuddy -c "Set :KeepAlive true" "$PLIST_PATH" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :KeepAlive bool true" "$PLIST_PATH"
-   /usr/libexec/PlistBuddy -c "Set :ThrottleInterval 30" "$PLIST_PATH" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :ThrottleInterval integer 30" "$PLIST_PATH"
-   /usr/bin/plutil -lint "$PLIST_PATH"
-   ./svc.sh start
-   ```
+2. Open **Runner Monitor → Settings → Service Supervision Setup** and choose **Inspect Plan** to review the proposed changes.
+3. Choose **Configure & Start LaunchAgents…**, then confirm **Apply & Start Services**. Setup backs up existing files, applies `RunAtLoad = true`, `KeepAlive = true`, and `ThrottleInterval = 30`, and activates the configuration in launchd. It can recover services already loaded but stopped.
+4. Review the result for each runner. Reloads skip busy or indeterminate runners. Other targets continue after a skip or failure.
 
 ### Uninstalling / Rolling Back Supervision
 
