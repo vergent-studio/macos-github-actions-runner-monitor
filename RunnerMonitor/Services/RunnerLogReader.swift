@@ -389,10 +389,14 @@ public final class RunnerLogReader: @unchecked Sendable {
                 registrationRejectedAt = parsed.timestamp
             }
 
-            // Readiness markers
-            if parsed.message.contains("Listening for Jobs") ||
-                (parsed.component == "BrokerMessageListener" && parsed.message == "Session created.") ||
-                (parsed.component == "MessageListener" && parsed.message == "Session created.") {
+            let sessionCreated = parsed.message == "Session created." &&
+                (parsed.component == "BrokerMessageListener" || parsed.component == "MessageListener")
+            if sessionCreated {
+                // Keep conservative job-activity evidence across reconnects.
+                activeJobID = nil
+                pendingJobID = nil
+            }
+            if parsed.message.contains("Listening for Jobs") || sessionCreated {
                 isReady = true
                 if readyAt == nil {
                     readyAt = parsed.timestamp

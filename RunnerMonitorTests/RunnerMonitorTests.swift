@@ -1527,6 +1527,32 @@ extension RunnerMonitorTests {
     }
 
     @MainActor
+    @Test("A listener reconnect clears repository attribution while retaining evidence of the running job")
+    func dashboardClearsRepositoryOnListenerReconnect() async throws {
+        let temp = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let jobID = "9a1dc3f4-94e8-47f2-9059-9d67d742c24e"
+        let listener = listenerJob(jobID: jobID)
+        let (app, diag) = try makeJobContextFixture(in: temp, listener: listener, workers: [workerJob(jobID: jobID)])
+
+        await app.performRefresh()
+        #expect(app.runners.first?.currentJob?.pullRequestNumber == 71)
+
+        let reconnect = listener + "[2026-10-15 22:38:00Z INFO BrokerMessageListener] Session created.\n"
+        try reconnect.write(
+            to: diag.appendingPathComponent("Runner_20261015-223000-utc.log"), atomically: true, encoding: .utf8
+        )
+
+        await app.performRefresh()
+        let runner = try #require(app.runners.first)
+        let runningJob = try #require(runner.currentJob)
+        #expect(runner.status == .busy)
+        #expect(runningJob.jobName == "Build and Test")
+        #expect(runningJob.repository == nil)
+        #expect(runningJob.pullRequestNumber == nil)
+    }
+
+    @MainActor
     private func makeJobContextFixture(
         in temp: URL,
         listener: String,
