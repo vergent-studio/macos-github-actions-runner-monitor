@@ -27,6 +27,10 @@
 		A10000120000000000000001 /* RunnerMonitorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000120000000000000001 /* RunnerMonitorTests.swift */; };
 		A10000190000000000000001 /* RunnerServiceLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000190000000000000001 /* RunnerServiceLifecycle.swift */; };
 		A100001A0000000000000001 /* RunnerManagementView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200001A0000000000000001 /* RunnerManagementView.swift */; };
+		B90100010000000000000001 /* RunnerManagementOperation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B90200010000000000000001 /* RunnerManagementOperation.swift */; };
+		B90100020000000000000001 /* RunnerSupervisionEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = B90200020000000000000001 /* RunnerSupervisionEditor.swift */; };
+		B90100030000000000000001 /* RunnerSupervisionEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B90200030000000000000001 /* RunnerSupervisionEditorView.swift */; };
+		B90100040000000000000001 /* RunnerManagementOperationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B90200040000000000000001 /* RunnerManagementOperationTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -63,6 +67,10 @@
 		A20000150000000000000001 /* RunnerMonitorTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RunnerMonitorTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000190000000000000001 /* RunnerServiceLifecycle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerServiceLifecycle.swift; sourceTree = "<group>"; };
 		A200001A0000000000000001 /* RunnerManagementView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerManagementView.swift; sourceTree = "<group>"; };
+		B90200010000000000000001 /* RunnerManagementOperation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Management/RunnerManagementOperation.swift"; sourceTree = "<group>"; };
+		B90200020000000000000001 /* RunnerSupervisionEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Management/RunnerSupervisionEditor.swift"; sourceTree = "<group>"; };
+		B90200030000000000000001 /* RunnerSupervisionEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/RunnerSupervisionEditorView.swift"; sourceTree = "<group>"; };
+		B90200040000000000000001 /* RunnerManagementOperationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RunnerManagementOperationTests.swift"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -95,6 +103,9 @@
 		A50000020000000000000001 /* RunnerMonitor */ = {
 			isa = PBXGroup;
 			children = (
+				B90200030000000000000001 /* RunnerSupervisionEditorView.swift */,
+				B90200020000000000000001 /* RunnerSupervisionEditor.swift */,
+				B90200010000000000000001 /* RunnerManagementOperation.swift */,
 				A50000030000000000000001 /* App */,
 				A50000040000000000000001 /* Models */,
 				A50000050000000000000001 /* Services */,
@@ -170,6 +181,7 @@
 		A50000090000000000000001 /* RunnerMonitorTests */ = {
 			isa = PBXGroup;
 			children = (
+				B90200040000000000000001 /* RunnerManagementOperationTests.swift */,
 				A20000120000000000000001 /* RunnerMonitorTests.swift */,
 			);
 			path = RunnerMonitorTests;
@@ -274,6 +286,9 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B90100030000000000000001 /* RunnerSupervisionEditorView.swift in Sources */,
+				B90100020000000000000001 /* RunnerSupervisionEditor.swift in Sources */,
+				B90100010000000000000001 /* RunnerManagementOperation.swift in Sources */,
 				A10000010000000000000001 /* RunnerMonitorApp.swift in Sources */,
 				A10000020000000000000001 /* AppState.swift in Sources */,
 				A10000030000000000000001 /* RunnerStatus.swift in Sources */,
@@ -300,6 +315,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B90100040000000000000001 /* RunnerManagementOperationTests.swift in Sources */,
 				A10000120000000000000001 /* RunnerMonitorTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
