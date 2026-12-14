@@ -4,12 +4,72 @@ public struct RunnerRow: View {
     public let runner: Runner
     public let onSelect: () -> Void
 
-    public init(runner: Runner, onSelect: @escaping () -> Void) {
+    private let isRestarting: Bool
+    private let serviceActionResult: RunnerServiceActionResult?
+    private let onRestart: (() -> Void)?
+    private let onSetup: (() -> Void)?
+
+    public init(
+        runner: Runner,
+        isRestarting: Bool = false,
+        serviceActionResult: RunnerServiceActionResult? = nil,
+        onRestart: (() -> Void)? = nil,
+        onSetup: (() -> Void)? = nil,
+        onSelect: @escaping () -> Void
+    ) {
         self.runner = runner
+        self.isRestarting = isRestarting
+        self.serviceActionResult = serviceActionResult
+        self.onRestart = onRestart
+        self.onSetup = onSetup
         self.onSelect = onSelect
     }
 
     public var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            summaryButton
+
+            if let onRestart {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if isRestarting {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Restarting…")
+                            .font(.caption)
+                    } else {
+                        if let serviceActionResult {
+                            Text(serviceActionResult.message)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                        if serviceActionResult?.requiresSetup == true, let onSetup {
+                            Button("Open Settings", action: onSetup)
+                                .buttonStyle(.borderless)
+                                .font(.caption)
+                        }
+                        Button("Restart", action: onRestart)
+                            .buttonStyle(.borderless)
+                            .font(.caption)
+                            .accessibilityLabel("Restart \(runner.displayName)")
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    private var summaryButton: some View {
         Button(action: onSelect) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -87,15 +147,6 @@ public struct RunnerRow: View {
                         .foregroundStyle(.tertiary)
                 }
             }
-            .padding(10)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color(nsColor: .controlBackgroundColor))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

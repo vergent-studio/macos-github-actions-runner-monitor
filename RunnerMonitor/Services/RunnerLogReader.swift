@@ -22,6 +22,7 @@ public struct RunnerLogSnapshot: Sendable, Equatable {
     public let observedStdoutRestarts: Int
     public let recentJobEvents: [RunnerJobInfo]
     public let logAccessError: String?
+    public let registrationRejectedAt: Date?
 
     public init(
         hasRunSessionLog: Bool = false,
@@ -43,7 +44,8 @@ public struct RunnerLogSnapshot: Sendable, Equatable {
         serviceStdoutFailureMessage: String? = nil,
         observedStdoutRestarts: Int = 0,
         recentJobEvents: [RunnerJobInfo] = [],
-        logAccessError: String? = nil
+        logAccessError: String? = nil,
+        registrationRejectedAt: Date? = nil
     ) {
         self.hasRunSessionLog = hasRunSessionLog
         self.sessionLogURL = sessionLogURL
@@ -65,6 +67,7 @@ public struct RunnerLogSnapshot: Sendable, Equatable {
         self.observedStdoutRestarts = observedStdoutRestarts
         self.recentJobEvents = recentJobEvents
         self.logAccessError = logAccessError
+        self.registrationRejectedAt = registrationRejectedAt
     }
 }
 
@@ -326,6 +329,7 @@ public final class RunnerLogReader: @unchecked Sendable {
         var lastActivityAt: Date?
         var lastErrorMessage: String?
         var lastErrorAt: Date?
+        var registrationRejectedAt: Date?
 
         // Inspect head lines for initial timestamp & version
         if !headText.isEmpty {
@@ -364,6 +368,16 @@ public final class RunnerLogReader: @unchecked Sendable {
                     lastErrorMessage = msg
                     lastErrorAt = parsed.timestamp
                 }
+            }
+
+            if parsed.message.localizedCaseInsensitiveContains("runner registration has been deleted") ||
+                parsed.message.localizedCaseInsensitiveContains("runner registration no longer exists") ||
+                parsed.message.localizedCaseInsensitiveContains("the runner no longer exists on the server") ||
+                parsed.message.localizedCaseInsensitiveContains("runner OAuth token has been revoked") ||
+                (parsed.level == .error &&
+                 (parsed.message.contains("RunnerNotFoundException") ||
+                  parsed.message.contains("TaskAgentNotFoundException"))) {
+                registrationRejectedAt = parsed.timestamp
             }
 
             // Readiness markers
@@ -447,7 +461,8 @@ public final class RunnerLogReader: @unchecked Sendable {
             serviceStdoutFailureMessage: serviceStdoutFailureMessage,
             observedStdoutRestarts: observedStdoutRestarts,
             recentJobEvents: recentJobEvents,
-            logAccessError: logAccessError
+            logAccessError: logAccessError,
+            registrationRejectedAt: registrationRejectedAt
         )
     }
 

@@ -25,6 +25,7 @@
 		A10000100000000000000001 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000100000000000000001 /* SettingsView.swift */; };
 		A10000110000000000000001 /* ServiceSetupManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000110000000000000001 /* ServiceSetupManager.swift */; };
 		A10000120000000000000001 /* RunnerMonitorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000120000000000000001 /* RunnerMonitorTests.swift */; };
+		A10000190000000000000001 /* RunnerServiceLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000190000000000000001 /* RunnerServiceLifecycle.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -59,6 +60,7 @@
 		A20000130000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A20000140000000000000001 /* Runner Monitor.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Runner Monitor.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000150000000000000001 /* RunnerMonitorTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RunnerMonitorTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A20000190000000000000001 /* RunnerServiceLifecycle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerServiceLifecycle.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -126,6 +128,7 @@
 				A20000060000000000000001 /* SecretRedactor.swift */,
 				A20000070000000000000001 /* RunnerDiscovery.swift */,
 				A20000080000000000000001 /* LaunchdStatusReader.swift */,
+				A20000190000000000000001 /* RunnerServiceLifecycle.swift */,
 				A20000090000000000000001 /* RunnerLogReader.swift */,
 				A200000A0000000000000001 /* RunnerStatusResolver.swift */,
 				A200000B0000000000000001 /* NotificationManager.swift */,
@@ -276,6 +279,7 @@
 				A10000060000000000000001 /* SecretRedactor.swift in Sources */,
 				A10000070000000000000001 /* RunnerDiscovery.swift in Sources */,
 				A10000080000000000000001 /* LaunchdStatusReader.swift in Sources */,
+				A10000190000000000000001 /* RunnerServiceLifecycle.swift in Sources */,
 				A10000090000000000000001 /* RunnerLogReader.swift in Sources */,
 				A100000A0000000000000001 /* RunnerStatusResolver.swift in Sources */,
 				A100000B0000000000000001 /* NotificationManager.swift in Sources */,

@@ -19,6 +19,11 @@ public final class AppState {
     public var lastRefreshDurationMs: Double?
     public var setupPlanItems: [RunnerServiceSetupPlanItem] = []
     public var setupStatusMessage: String?
+    public private(set) var serviceActionResults: [String: RunnerServiceActionResult] = [:]
+
+    public var serviceActionRunnerIDs: Set<String> {
+        Set(reservedServiceActions.keys)
+    }
 
     public var selectedRunner: Runner? {
         guard let selectedRunnerId else { return nil }
@@ -114,6 +119,8 @@ public final class AppState {
     private let statusResolver: RunnerStatusResolver
     private let notificationManager: NotificationManager
     private let setupManager: ServiceSetupManager
+    private let serviceLifecycle: RunnerServiceLifecycle
+    private var reservedServiceActions: [String: String] = [:]
 
     private var refreshLoopTask: Task<Void, Never>?
     private var wakeObserver: NSObjectProtocol?
@@ -136,7 +143,8 @@ public final class AppState {
         logReader: RunnerLogReader = RunnerLogReader(),
         statusResolver: RunnerStatusResolver = RunnerStatusResolver(),
         notificationManager: NotificationManager = .shared,
-        autoStartLoop: Bool = true
+        autoStartLoop: Bool = true,
+        serviceReadinessTimeout: Duration = .seconds(45)
     ) {
         self.userDefaults = userDefaults
         self.discovery = discovery
@@ -144,6 +152,12 @@ public final class AppState {
         self.logReader = logReader
         self.statusResolver = statusResolver
         self.notificationManager = notificationManager
+        self.serviceLifecycle = RunnerServiceLifecycle(
+            discovery: discovery,
+            launchdReader: launchdReader,
+            logReader: logReader,
+            readinessTimeout: serviceReadinessTimeout
+        )
         self.setupManager = ServiceSetupManager(
             discovery: discovery,
             launchdReader: launchdReader,
@@ -260,7 +274,8 @@ public final class AppState {
                     candidate: candidate,
                     launchdSnapshot: launchdSnap,
                     logSnapshot: logSnap,
-                    previousRunner: previous
+                    previousRunner: previous,
+                    processStartedAt: launchdSnap?.processStartedAt
                 )
                 resolvedOutputs.append(output)
 
@@ -298,6 +313,55 @@ public final class AppState {
         }
 
         isRefreshing = false
+    }
+
+    // MARK: - Service Recovery
+
+    @discardableResult
+    public func restartRunner(_ runnerID: String) async -> RunnerServiceActionResult {
+        let serviceName = runners.first(where: { $0.id == runnerID })?.serviceConfig?.serviceName
+        guard reserveServiceAction(for: runnerID, serviceName: serviceName) else {
+            return .skipped("A service action is already in progress.")
+        }
+        defer { releaseServiceAction(for: runnerID) }
+        let result = await restartReservedRunner(runnerID, serviceName: serviceName, in: discoveryRootURL)
+        await performRefresh()
+        return result
+    }
+
+    private var discoveryRootURL: URL {
+        URL(fileURLWithPath: (discoveryRootPath as NSString).expandingTildeInPath, isDirectory: true)
+    }
+
+    private func reserveServiceAction(for runnerID: String, serviceName: String?) -> Bool {
+        guard reservedServiceActions[runnerID] == nil else { return false }
+        let key = serviceName ?? runnerID
+        guard !reservedServiceActions.values.contains(key) else { return false }
+        reservedServiceActions[runnerID] = key
+        serviceActionResults.removeValue(forKey: runnerID)
+        return true
+    }
+
+    private func releaseServiceAction(for runnerID: String) {
+        reservedServiceActions.removeValue(forKey: runnerID)
+    }
+
+    private func restartReservedRunner(
+        _ runnerID: String, serviceName: String?, in rootURL: URL
+    ) async -> RunnerServiceActionResult {
+        let discovery = self.discovery
+        let lifecycle = serviceLifecycle
+        let result = await Task.detached(priority: .userInitiated) { () -> RunnerServiceActionResult in
+            guard let candidate = discovery.discoverRunners(in: rootURL).first(where: { $0.id == runnerID }) else {
+                return .skipped("The runner is no longer present in the discovery folder.")
+            }
+            guard candidate.serviceConfig?.serviceName == serviceName else {
+                return .needsSetup("The LaunchAgent configuration changed. Refresh and check supervision setup.")
+            }
+            return await lifecycle.restart(candidate: candidate)
+        }.value
+        serviceActionResults[runnerID] = result
+        return result
     }
 
     // MARK: - Service Supervision Setup (Phase 3)

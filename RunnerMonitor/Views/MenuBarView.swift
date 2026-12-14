@@ -113,9 +113,16 @@ public struct MenuBarView: View {
             } else {
                 VStack(spacing: 8) {
                     ForEach(appState.runners) { runner in
-                        RunnerRow(runner: runner) {
-                            appState.selectRunner(runner)
-                        }
+                        RunnerRow(
+                            runner: runner,
+                            isRestarting: appState.serviceActionRunnerIDs.contains(runner.id),
+                            serviceActionResult: appState.serviceActionResults[runner.id],
+                            onRestart: {
+                                Task { await appState.restartRunner(runner.id) }
+                            },
+                            onSetup: { showingSettings = true },
+                            onSelect: { appState.selectRunner(runner) }
+                        )
                     }
                 }
             }
