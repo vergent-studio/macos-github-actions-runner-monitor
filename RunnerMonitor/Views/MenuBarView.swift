@@ -46,6 +46,21 @@ public struct MenuBarView: View {
                 Spacer()
 
                 Button {
+                    Task { await appState.restartAllRunners() }
+                } label: {
+                    HStack(spacing: 4) {
+                        if appState.isRestartingAll {
+                            ProgressView()
+                                .controlSize(.small)
+                        }
+                        Text(appState.isRestartingAll ? "Restarting All…" : "Restart All")
+                    }
+                }
+                .buttonStyle(.borderless)
+                .disabled(appState.isRestartingAll || appState.runners.isEmpty)
+                .help("Start stopped runners and restart idle runners")
+
+                Button {
                     appState.triggerImmediateRefresh()
                 } label: {
                     Image(systemName: "arrow.clockwise")
@@ -117,6 +132,7 @@ public struct MenuBarView: View {
                             runner: runner,
                             isRestarting: appState.serviceActionRunnerIDs.contains(runner.id),
                             serviceActionResult: appState.serviceActionResults[runner.id],
+                            restartAllResult: appState.restartAllResults[runner.id],
                             onRestart: {
                                 Task { await appState.restartRunner(runner.id) }
                             },

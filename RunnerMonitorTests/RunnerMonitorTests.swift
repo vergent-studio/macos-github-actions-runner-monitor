@@ -1565,6 +1565,220 @@ struct RunnerMonitorTests {
         #expect(resolved.status == .idle)
     }
 
+    @Test("Restart All reports each runner's outcome and continues after failures")
+    @MainActor
+    func dashboardRestartAllReportsMixedOutcomes() async throws {
+        let temp = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let launchAgents = temp.appendingPathComponent("LaunchAgents")
+        let logs = temp.appendingPathComponent("Logs")
+        func makeRunner(_ number: Int) throws -> (runnerDir: URL, serviceName: String, plistURL: URL) {
+            try createRunnerFixture(
+                in: temp, dirName: "runner-\(number)", agentName: "mac-runner-\(number)",
+                launchAgentsURL: launchAgents, logsRootURL: logs
+            )
+        }
+
+        let failed = try makeRunner(1)
+        let stopped = try makeRunner(2)
+        let timedOut = try makeRunner(3)
+        let idle = try makeRunner(4)
+        let busy = try makeRunner(5)
+        let unknown = try makeRunner(6)
+        let needsSetup = try makeRunner(7)
+        let previousStart = Date().addingTimeInterval(-10)
+        let ready = "INFO Terminal] WRITE LINE: Listening for Jobs"
+        try Self.writeListenerLog(
+            in: idle.runnerDir, file: "Runner_previous.log", at: previousStart, messages: [ready]
+        )
+        try Self.writeListenerLog(
+            in: busy.runnerDir, file: "Runner_previous.log", at: previousStart,
+            messages: [ready, "INFO Terminal] WRITE LINE: Running job: build"]
+        )
+        let launchd = LifecycleLaunchdMock(snapshots: [
+            failed.serviceName: .init(serviceName: failed.serviceName, isLoaded: true),
+            stopped.serviceName: .init(serviceName: stopped.serviceName, isLoaded: true),
+            timedOut.serviceName: .init(serviceName: timedOut.serviceName, isLoaded: true),
+            idle.serviceName: .init(
+                serviceName: idle.serviceName, isLoaded: true, pid: 1004, processStartedAt: previousStart
+            ),
+            busy.serviceName: .init(
+                serviceName: busy.serviceName, isLoaded: true, pid: 1005, processStartedAt: previousStart
+            ),
+            unknown.serviceName: .init(
+                serviceName: unknown.serviceName, isLoaded: true, pid: 1006, processStartedAt: previousStart
+            )
+        ]) { mock, operation in
+            if operation.serviceName == failed.serviceName {
+                throw CocoaError(.fileWriteNoPermission)
+            }
+            let startedAt = Date()
+            mock.setStatus(.init(
+                serviceName: operation.serviceName, isLoaded: true, pid: 2001, processStartedAt: startedAt
+            ))
+            if operation.serviceName != timedOut.serviceName {
+                let runnerDir = operation.serviceName == stopped.serviceName ? stopped.runnerDir : idle.runnerDir
+                try Self.writeListenerLog(
+                    in: runnerDir, file: "Runner_replacement.log", at: startedAt, messages: [ready]
+                )
+            }
+        }
+        let app = try serviceActionApp(
+            in: temp, launchAgents: launchAgents, launchd: launchd, timeout: .milliseconds(150)
+        )
+        await app.performRefresh()
+
+        let outcomes = await app.restartAllRunners()
+
+        #expect(outcomes.count == 7)
+        #expect(outcomes == app.serviceActionResults)
+        #expect(outcomes[stopped.runnerDir.path] == .recovered)
+        #expect(outcomes[idle.runnerDir.path] == .recovered)
+        #expect(outcomes[failed.runnerDir.path]?.message.contains("Could not start the LaunchAgent") == true)
+        #expect(outcomes[timedOut.runnerDir.path]?.message.hasPrefix("Timed out.") == true)
+        #expect(outcomes[busy.runnerDir.path] == .skipped("Runner is executing a CI job."))
+        #expect(outcomes[unknown.runnerDir.path]?.message.contains("Unable to determine") == true)
+        #expect(outcomes[needsSetup.runnerDir.path]?.requiresSetup == true)
+        #expect(launchd.kickstarts == [
+            .init(serviceName: failed.serviceName, replacesRunningProcess: false),
+            .init(serviceName: stopped.serviceName, replacesRunningProcess: false),
+            .init(serviceName: timedOut.serviceName, replacesRunningProcess: false),
+            .init(serviceName: idle.serviceName, replacesRunningProcess: true)
+        ])
+    }
+
+    @Test("Restart All reserves queued and completed runners for the entire batch")
+    @MainActor
+    func dashboardRestartAllExcludesOverlappingRestarts() async throws {
+        let temp = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let first = try restartFixture(in: temp)
+        let second = try createRunnerFixture(
+            in: temp, dirName: "runner-2", agentName: "mac-runner-2",
+            launchAgentsURL: first.launchAgents, logsRootURL: temp.appendingPathComponent("Logs")
+        )
+        let launchd = LifecycleLaunchdMock(snapshots: [
+            first.serviceName: .init(serviceName: first.serviceName, isLoaded: true),
+            second.serviceName: .init(serviceName: second.serviceName, isLoaded: true)
+        ]) { mock, operation in
+            mock.setStatus(.init(
+                serviceName: operation.serviceName, isLoaded: true, pid: 2001, processStartedAt: Date()
+            ))
+        }
+        let app = try serviceActionApp(
+            in: temp, launchAgents: first.launchAgents, launchd: launchd, timeout: .seconds(2)
+        )
+        await app.performRefresh()
+
+        let batch = Task { await app.restartAllRunners() }
+        func waitForKickstart(of serviceName: String) async throws {
+            let clock = ContinuousClock()
+            let deadline = clock.now.advanced(by: .seconds(1))
+            while !launchd.kickstarts.contains(where: { $0.serviceName == serviceName }) && clock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(launchd.kickstarts.contains { $0.serviceName == serviceName })
+        }
+        let overlap = RunnerServiceActionResult.skipped("A service action is already in progress.")
+        try await waitForKickstart(of: first.serviceName)
+        #expect(app.isRestartingAll)
+        #expect(await app.restartRunner(second.runnerDir.path) == overlap)
+
+        let ready = ["INFO Terminal] WRITE LINE: Listening for Jobs"]
+        try Self.writeListenerLog(in: first.runnerDir, file: "Runner_new.log", at: Date(), messages: ready)
+        try await waitForKickstart(of: second.serviceName)
+        #expect(app.serviceActionResults[first.runnerDir.path] == .recovered)
+        #expect(await app.restartRunner(first.runnerDir.path) == overlap)
+
+        try Self.writeListenerLog(in: second.runnerDir, file: "Runner_new.log", at: Date(), messages: ready)
+        let outcomes = await batch.value
+        #expect(outcomes == [first.runnerDir.path: .recovered, second.runnerDir.path: .recovered])
+        #expect(launchd.kickstarts.map(\.serviceName) == [first.serviceName, second.serviceName])
+        #expect(!app.isRestartingAll)
+        #expect(app.serviceActionRunnerIDs.isEmpty)
+    }
+
+    @Test("Restart All skips a runner that accepts a job before its turn")
+    @MainActor
+    func dashboardRestartAllSkipsNewlyBusyRunner() async throws {
+        let temp = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let first = try restartFixture(in: temp)
+        let second = try createRunnerFixture(
+            in: temp, dirName: "runner-2", agentName: "mac-runner-2",
+            launchAgentsURL: first.launchAgents, logsRootURL: temp.appendingPathComponent("Logs")
+        )
+        let previousStart = Date().addingTimeInterval(-10)
+        let ready = "INFO Terminal] WRITE LINE: Listening for Jobs"
+        try Self.writeListenerLog(
+            in: second.runnerDir, file: "Runner_current.log", at: previousStart, messages: [ready]
+        )
+        let launchd = LifecycleLaunchdMock(snapshots: [
+            first.serviceName: .init(serviceName: first.serviceName, isLoaded: true),
+            second.serviceName: .init(
+                serviceName: second.serviceName, isLoaded: true, pid: 1002, processStartedAt: previousStart
+            )
+        ]) { mock, operation in
+            guard operation.serviceName == first.serviceName else { return }
+            let startedAt = Date()
+            mock.setStatus(.init(
+                serviceName: operation.serviceName, isLoaded: true, pid: 2001, processStartedAt: startedAt
+            ))
+            try Self.writeListenerLog(
+                in: second.runnerDir, file: "Runner_current.log", at: previousStart,
+                messages: [ready, "INFO Terminal] WRITE LINE: Running job: build"]
+            )
+            try Self.writeListenerLog(
+                in: first.runnerDir, file: "Runner_new.log", at: startedAt, messages: [ready]
+            )
+        }
+        let app = try serviceActionApp(in: temp, launchAgents: first.launchAgents, launchd: launchd)
+        await app.performRefresh()
+        #expect(app.runners.first { $0.id == second.runnerDir.path }?.status == .idle)
+
+        let outcomes = await app.restartAllRunners()
+
+        #expect(outcomes[first.runnerDir.path] == .recovered)
+        #expect(outcomes[second.runnerDir.path] == .skipped("Runner is executing a CI job."))
+        #expect(launchd.kickstarts.map(\.serviceName) == [first.serviceName])
+        #expect(app.runners.first { $0.id == second.runnerDir.path }?.status == .busy)
+    }
+
+    @Test("Restart All retains its skip after an individual restart finishes")
+    @MainActor
+    func dashboardKeepsBatchAndIndividualResults() async throws {
+        let temp = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let fixture = try restartFixture(in: temp)
+        let launchd = LifecycleLaunchdMock(snapshots: [
+            fixture.serviceName: LaunchdServiceSnapshot(serviceName: fixture.serviceName, isLoaded: true)
+        ]) { mock, operation in
+            mock.setStatus(.init(
+                serviceName: operation.serviceName, isLoaded: true, pid: 1001, processStartedAt: Date()
+            ))
+        }
+        let app = try serviceActionApp(in: temp, launchAgents: fixture.launchAgents, launchd: launchd)
+        await app.performRefresh()
+        let id = fixture.runnerDir.path
+        let individual = Task { await app.restartRunner(id) }
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(1))
+        while launchd.kickstarts.isEmpty && clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(!launchd.kickstarts.isEmpty)
+
+        let skip = RunnerServiceActionResult.skipped("A service action is already in progress.")
+        #expect(await app.restartAllRunners() == [id: skip])
+        try Self.writeListenerLog(in: fixture.runnerDir, file: "Runner_replacement.log", at: Date(), messages: [
+            "INFO Terminal] WRITE LINE: Listening for Jobs"
+        ])
+        #expect(await individual.value == .recovered)
+        #expect(app.serviceActionResults[id] == .recovered)
+        #expect(app.restartAllResults[id] == skip)
+        #expect(launchd.kickstarts.count == 1)
+    }
+
     @Test("Read-only verification of live ~/actions-runners installations if present")
     func readOnlyLiveRunnersVerification() throws {
         let liveRoot = FileManager.default.homeDirectoryForCurrentUser

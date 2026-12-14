@@ -6,6 +6,7 @@ public struct RunnerRow: View {
 
     private let isRestarting: Bool
     private let serviceActionResult: RunnerServiceActionResult?
+    private let restartAllResult: RunnerServiceActionResult?
     private let onRestart: (() -> Void)?
     private let onSetup: (() -> Void)?
 
@@ -13,6 +14,7 @@ public struct RunnerRow: View {
         runner: Runner,
         isRestarting: Bool = false,
         serviceActionResult: RunnerServiceActionResult? = nil,
+        restartAllResult: RunnerServiceActionResult? = nil,
         onRestart: (() -> Void)? = nil,
         onSetup: (() -> Void)? = nil,
         onSelect: @escaping () -> Void
@@ -20,6 +22,7 @@ public struct RunnerRow: View {
         self.runner = runner
         self.isRestarting = isRestarting
         self.serviceActionResult = serviceActionResult
+        self.restartAllResult = restartAllResult
         self.onRestart = onRestart
         self.onSetup = onSetup
         self.onSelect = onSelect
@@ -44,7 +47,7 @@ public struct RunnerRow: View {
 
             if let onRestart {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    if isRestarting {
+                    if isRestarting && serviceActionResult == nil {
                         ProgressView()
                             .controlSize(.small)
                         Text("Restarting…")
@@ -67,8 +70,16 @@ public struct RunnerRow: View {
                             .buttonStyle(.borderless)
                             .font(.caption)
                             .accessibilityLabel("Restart \(runner.displayName)")
+                            .disabled(isRestarting)
                     }
                 }
+            }
+
+            if let restartAllResult, restartAllResult != serviceActionResult {
+                Text("Restart All · \(restartAllResult.message)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(10)
