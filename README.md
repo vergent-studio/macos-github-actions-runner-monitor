@@ -31,8 +31,8 @@ Licensed under the [Apache License 2.0](LICENSE).
 - **Native macOS Supervision Setup (`launchd`)**:
   - Inspects and configures official GitHub Actions runner LaunchAgents (`~/Library/LaunchAgents/actions.runner.*.plist`) with `RunAtLoad = true`, `KeepAlive = true`, and `ThrottleInterval = 30` so runners start automatically on login and recover from unexpected crashes.
   - Applies the configuration to the live service, preserves unrelated LaunchAgent settings and backups, and reports setup and recovery results per runner.
-- **Local-First & Zero GitHub API Credentials**:
-  - Monitoring and job attribution use local metadata and diagnostics. Service mutations run through explicit dashboard and setup actions. Requires no GitHub Personal Access Tokens (PATs), OAuth apps, or network polling.
+- **Local Monitoring & GitHub Management**:
+  - Monitoring and job attribution use local metadata and diagnostics. Service mutations run through explicit dashboard and setup actions. Optional GitHub management uses GitHub CLI accounts and authenticated API requests to inspect registration targets, runners, labels, and groups.
 
 ---
 
@@ -119,6 +119,16 @@ xcodebuild \
   -destination 'platform=macOS' \
   test
 ```
+
+---
+
+## GitHub Accounts and Registration Inventory
+
+Open **Manage Runners** and use **GitHub accounts and registration** to refresh connected GitHub CLI accounts, choose an identity, and inspect an organization or repository target. Existing local registrations match by target and runner ID. The matching registration shows system and custom labels and its available runner group.
+
+Install [GitHub CLI](https://cli.github.com/) if it is unavailable. **Connect account…** starts its browser/device sign-in flow and displays the one-time instructions. Complete sign-in in your browser, or choose **Cancel sign-in**. Each subsequent API request uses the selected identity without switching the global GitHub CLI account. Organization membership can be listed even when runner-management access is denied, so the target inventory reports permission failures separately.
+
+Local discovery, status, diagnostics, and existing recovery controls remain available independently of management authentication.
 
 ---
 
