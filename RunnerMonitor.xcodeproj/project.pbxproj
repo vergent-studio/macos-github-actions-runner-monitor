@@ -46,6 +46,7 @@
 		C25100000000000000000001 /* RunnerRemoval.swift in Sources */ = {isa = PBXBuildFile; fileRef = C25200000000000000000001 /* RunnerRemoval.swift */; };
 		C25100000000000000000002 /* RunnerRemovalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C25200000000000000000002 /* RunnerRemovalView.swift */; };
 		C25100000000000000000003 /* RunnerRemovalTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C25200000000000000000003 /* RunnerRemovalTests.swift */; };
+		C25100000000000000000004 /* RunnerManagementHistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C25200000000000000000004 /* RunnerManagementHistoryView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -101,6 +102,7 @@
 		C25200000000000000000001 /* RunnerRemoval.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Management/RunnerRemoval.swift"; sourceTree = "<group>"; };
 		C25200000000000000000002 /* RunnerRemovalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/RunnerRemovalView.swift"; sourceTree = "<group>"; };
 		C25200000000000000000003 /* RunnerRemovalTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RunnerRemovalTests.swift"; sourceTree = "<group>"; };
+		C25200000000000000000004 /* RunnerManagementHistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/RunnerManagementHistoryView.swift"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -133,6 +135,7 @@
 		A50000020000000000000001 /* RunnerMonitor */ = {
 			isa = PBXGroup;
 			children = (
+				C25200000000000000000004 /* RunnerManagementHistoryView.swift */,
 				A220D1000000000000000000 /* RunnerMetadataEditor.swift */,
 				B24200020000000000000001 /* RunnerRelocationView.swift */,
 				B24200010000000000000001 /* RunnerRelocation.swift */,
@@ -331,6 +334,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C25100000000000000000004 /* RunnerManagementHistoryView.swift in Sources */,
 				B24100020000000000000001 /* RunnerRelocationView.swift in Sources */,
 				B24100010000000000000001 /* RunnerRelocation.swift in Sources */,
 				B90100030000000000000001 /* RunnerSupervisionEditorView.swift in Sources */,

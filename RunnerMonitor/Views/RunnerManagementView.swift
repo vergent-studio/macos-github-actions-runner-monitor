@@ -99,6 +99,7 @@ public struct RunnerManagementView: View {
                             }
                             GitHubManagementView(state: appState.github, runner: selectedRunner)
                             ServiceSupervisionView(appState: appState)
+                            RunnerManagementHistoryView(appState: appState)
                         }
                         .padding(24)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
