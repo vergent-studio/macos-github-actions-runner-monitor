@@ -318,6 +318,48 @@ struct RunnerMonitorTests {
         #expect(app.lastSetupPlanRefreshAt == newestCompletion)
     }
 
+    @Test("Setup completion inspects the current discovery root and retains action results")
+    @MainActor
+    func setupCompletionInspectsCurrentDiscoveryRoot() async throws {
+        let temp = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let fixture = try restartFixture(in: temp)
+        let stopped = LaunchdServiceSnapshot(serviceName: fixture.serviceName, isLoaded: true)
+        let resumeKickstart = DispatchSemaphore(value: 0)
+        let launchd = LifecycleLaunchdMock(snapshots: [fixture.serviceName: stopped]) { mock, operation in
+            guard resumeKickstart.wait(timeout: .now() + 5) == .success else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            let startedAt = Date()
+            mock.setStatus(LaunchdServiceSnapshot(
+                serviceName: operation.serviceName, isLoaded: true, pid: 1001, processStartedAt: startedAt
+            ))
+            try Self.writeListenerLog(in: fixture.runnerDir, file: "Runner_recovered.log", at: startedAt, messages: [
+                "INFO MessageListener] Session created."
+            ])
+        }
+        let app = try serviceActionApp(in: temp, launchAgents: fixture.launchAgents, launchd: launchd)
+        let setup = Task { await app.applyServiceSupervisionSetup() }
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(2))
+        while launchd.kickstarts.isEmpty && clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        defer { resumeKickstart.signal() }
+        try #require(launchd.kickstarts.count == 1)
+        app.discoveryRootPath = temp.appendingPathComponent("missing").path
+        resumeKickstart.signal()
+        await setup.value
+
+        #expect(app.setupActionResults[fixture.runnerDir.path] == .activation(.recovered))
+        #expect(app.setupPlanItems.isEmpty)
+        guard case .failed = app.setupPlanScanState else {
+            Issue.record("Setup completion should report the current root's inspection failure.")
+            return
+        }
+        #expect(app.lastSetupPlanRefreshAt == nil)
+    }
+
     @Test("Dashboard starts only the selected loaded, stopped runner and Refresh is read-only")
     @MainActor
     func dashboardStartsLoadedStoppedRunner() async throws {

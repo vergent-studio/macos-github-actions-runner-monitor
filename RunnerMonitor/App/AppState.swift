@@ -478,15 +478,17 @@ public final class AppState {
         guard !isApplyingSupervisionSetup else { return }
         isApplyingSupervisionSetup = true
         setupPlanGeneration += 1
+        let generation = setupPlanGeneration
         setupPlanScanState = .idle
-        defer { isApplyingSupervisionSetup = false }
         let rootURL = discoveryRootURL
         let backupRoot = setupBackupRootURL
         let setup = setupManager
         let lifecycle = serviceLifecycle
         setupActionResults = [:]
         let plan = await buildSetupPlan(in: rootURL)
-        setupPlanItems = plan
+        if generation == setupPlanGeneration, rootURL == discoveryRootURL {
+            setupPlanItems = plan
+        }
 
         for item in plan {
             guard reserveServiceAction(for: item.id, serviceName: item.serviceName) else {
@@ -501,9 +503,8 @@ public final class AppState {
             }.value
         }
 
-        setupPlanItems = await buildSetupPlan(in: discoveryRootURL)
-        lastSetupPlanRefreshAt = Date()
-        setupPlanScanState = .completed
+        isApplyingSupervisionSetup = false
+        await performSetupPlanRefresh()
         await performRefresh()
     }
 
