@@ -81,7 +81,12 @@ extension AppState {
 }
 
 struct RunnerInstallationOperation {
-    static func apply(_ request: RunnerInstallationRequest, installer: any RunnerInstalling, provider: any GitHubManaging, context: RunnerManagementContext) async -> RunnerManagementResult {
+    static func apply(_ reviewedRequest: RunnerInstallationRequest, installer: any RunnerInstalling, provider: any GitHubManaging, context: RunnerManagementContext) async -> RunnerManagementResult {
+        // Resolve the existing parent before creating the leaf, so platform path aliases
+        // retain one identity before and after package extraction.
+        let directory = reviewedRequest.directoryURL.deletingLastPathComponent().resolvingSymlinksInPath()
+            .appendingPathComponent(reviewedRequest.directoryURL.lastPathComponent, isDirectory: true)
+        let request = RunnerInstallationRequest(directoryURL: directory, configuration: reviewedRequest.configuration, supervision: reviewedRequest.supervision, architecture: reviewedRequest.architecture)
         var steps: [String] = []
         var stage = "Validation"
         do {
@@ -156,7 +161,7 @@ struct RunnerInstallationOperation {
             guard let item = setup.buildSetupPlan(in: context.discoveryRootURL).first(where: { $0.id == directory.path }), item.action != .skipNotConfigured else { throw RunnerInstallationError.invalid("The registered installation has no usable service setup plan.") }
             let existingService = registered.serviceConfig.map { context.launchdReader.readStatus(for: $0.serviceName) }
             if let config = registered.serviceConfig, config.isPlistPresent,
-               config.workingDirectoryURL != directory {
+               config.workingDirectoryURL?.resolvingSymlinksInPath().path != directory.path {
                 throw RunnerInstallationError.invalid("An existing LaunchAgent belongs to another installation. Choose a different name and inspect the conflicting service.")
             }
             let logs = context.logReader.readSnapshot(for: registered)
@@ -190,7 +195,7 @@ struct RunnerInstallationOperation {
         }
         for other in context.discovery.discoverRunners(in: context.discoveryRootURL) {
             let otherDirectory = other.directoryURL.standardizedFileURL.resolvingSymlinksInPath()
-            guard otherDirectory != directory else { continue }
+            guard otherDirectory.path != directory.path else { continue }
             let configuredWork = other.registration?.workFolder ?? "_work"
             let otherWork = (configuredWork.hasPrefix("/") ? URL(fileURLWithPath: configuredWork) : otherDirectory.appendingPathComponent(configuredWork)).standardizedFileURL.resolvingSymlinksInPath()
             for resource in [otherDirectory, otherWork] {
@@ -210,7 +215,7 @@ struct RunnerInstallationOperation {
         let directory = request.directoryURL
         let config = request.configuration
         let canonicalRoot = root.standardizedFileURL.resolvingSymlinksInPath()
-        guard directory.deletingLastPathComponent().resolvingSymlinksInPath() == canonicalRoot, directory.resolvingSymlinksInPath() == directory, directory.lastPathComponent.hasPrefix("runner-"), directory.lastPathComponent != "runner-", config.target.isValid, config.account.host == config.target.host else { throw RunnerInstallationError.invalid("Choose a runner-* directory directly inside the discovery root and a target belonging to the selected account host.") }
+        guard directory.deletingLastPathComponent().resolvingSymlinksInPath().path == canonicalRoot.path, directory.resolvingSymlinksInPath().path == directory.path, directory.lastPathComponent.hasPrefix("runner-"), directory.lastPathComponent != "runner-", config.target.isValid, config.account.host == config.target.host else { throw RunnerInstallationError.invalid("Choose a runner-* directory directly inside the discovery root and a target belonging to the selected account host.") }
         guard !config.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !config.name.contains("\n"), config.name.count <= 100 else { throw RunnerInstallationError.invalid("Enter a runner name of at most 100 characters.") }
         guard !config.workDirectory.isEmpty, !config.workDirectory.contains("\n"), !config.workDirectory.split(separator: "/").contains(".."), config.labels.allSatisfy({ !$0.isEmpty && !$0.contains(",") && !$0.contains("\n") }), config.includeDefaultLabels || !config.labels.isEmpty else { throw RunnerInstallationError.invalid("Choose a valid work directory and custom labels. An isolated runner requires at least one custom label.") }
         guard (1...300).contains(request.supervision.throttleInterval), ["arm64", "x64"].contains(request.architecture) else { throw RunnerInstallationError.invalid("Choose a supported macOS architecture and a restart throttle between 1 and 300 seconds.") }

@@ -27,6 +27,17 @@ struct RunnerInstallationTests {
         #expect(fixture.launchd.mutations.isEmpty)
     }
     @MainActor
+    @Test("A canonical installation path does not collide with its own downloaded directory")
+    func canonicalInstallationDoesNotCollideWithItself() async throws {
+        let fixture = try InstallationFixture(canonicalRoot: true)
+        defer { fixture.remove() }
+        let app = try fixture.app(github: InstallationGitHubFixture())
+        let id = try #require(app.submitRunnerInstallation(fixture.request(), installer: InstallationAdapterFixture()))
+        let result = try await fixture.result(app, id)
+        #expect(result.succeeded, "\(result.message)")
+    }
+
+    @MainActor
     @Test("An organization or repository runner can become busy immediately after fresh readiness", arguments: [GitHubRunnerScope.organization, .repository])
     func installsRunningRunner(scope: GitHubRunnerScope) async throws {
         let fixture = try InstallationFixture()
@@ -181,8 +192,9 @@ private struct InstallationFixture {
     let agents: URL
     let runner: URL
     let launchd = InstallationLaunchdFixture()
-    init() throws {
-        root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    init(canonicalRoot: Bool = false) throws {
+        let base = canonicalRoot ? URL(fileURLWithPath: "/private/tmp", isDirectory: true) : FileManager.default.temporaryDirectory
+        root = base.appendingPathComponent(UUID().uuidString)
         agents = root.appendingPathComponent("LaunchAgents")
         runner = root.appendingPathComponent("runner-new")
         try FileManager.default.createDirectory(at: agents, withIntermediateDirectories: true)
