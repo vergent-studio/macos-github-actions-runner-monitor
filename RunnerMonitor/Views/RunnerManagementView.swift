@@ -84,6 +84,8 @@ public struct RunnerManagementView: View {
                                     .id("relocation-" + runner.id)
                                 RunnerRemovalView(appState: appState, runner: runner)
                                     .id("removal-" + runner.id)
+                                RunnerRegistrationEditorView(appState: appState, runner: runner)
+                                    .id("registration-" + runner.id)
                                 RunnerSupervisionEditorView(appState: appState, runner: runner)
                                     .id(runner.id)
                                 RunnerRow(

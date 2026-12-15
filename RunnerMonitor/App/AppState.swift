@@ -538,7 +538,7 @@ public final class AppState {
     ) -> UUID? {
         guard reserveServiceAction(for: plan.runnerID, serviceName: plan.expectedServiceConfig?.serviceName) else { return nil }
         var reservedPaths: [String] = []
-        for path in Set(additionalRunnerIDs.map { URL(fileURLWithPath: $0).standardizedFileURL.resolvingSymlinksInPath().path }) where path != plan.runnerID {
+        for path in Set(additionalRunnerIDs.map { URL(fileURLWithPath: $0).standardizedFileURL.path }) where path != plan.runnerID {
             guard reserveServiceAction(for: path, serviceName: nil) else {
                 for reserved in reservedPaths { releaseServiceAction(for: reserved) }
                 releaseServiceAction(for: plan.runnerID)
@@ -546,7 +546,9 @@ public final class AppState {
             }
             reservedPaths.append(path)
         }
-        let additionalReservations = reservedPaths
+        let lexicalReservations = reservedPaths
+        let submittedRoot = discoveryRootURL.standardizedFileURL
+        let resourceURLs = ([plan.runnerID] + reservedPaths).map { URL(fileURLWithPath: $0).standardizedFileURL }
         managementOperations[plan.id] = RunnerManagementOperation(plan: plan, state: .pending("Checking runner activity…"))
         let discovery = self.discovery
         let launchd = launchdReader
@@ -555,25 +557,58 @@ public final class AppState {
         let backupRoot = setupBackupRootURL
         managementTasks[plan.id] = Task { [weak self] in
             guard let self else { return }
+            var additionalReservations = lexicalReservations
             defer {
                 self.releaseServiceAction(for: plan.runnerID)
                 for reserved in additionalReservations { self.releaseServiceAction(for: reserved) }
                 self.managementTasks.removeValue(forKey: plan.id)
             }
+            // Resolve filesystem aliases away from the UI actor. Lexical reservations above
+            // remain held until their canonical aliases can be acquired atomically here.
+            let qualified = await Task.detached(priority: .userInitiated) {
+                let root = RunnerManagementPlan.canonicalURL(plan.discoveryRootURL)
+                let currentRoot = RunnerManagementPlan.canonicalURL(submittedRoot)
+                let paths = resourceURLs.map { RunnerManagementPlan.canonicalURL($0).path }
+                return (root, currentRoot, paths)
+            }.value
+            guard !Task.isCancelled else { return }
+            guard self.discoveryRootURL.standardizedFileURL == submittedRoot, qualified.0 == qualified.1 else {
+                self.finishManagement(plan.id, result: .init(outcome: .skipped, message: "The discovery root changed. Review this operation again."))
+                return
+            }
+            let canonicalRoot = qualified.0
+            let canonicalPaths = qualified.2
+            let ownedPaths = Set([plan.runnerID] + additionalReservations)
+            for path in Set(canonicalPaths).subtracting(ownedPaths) {
+                guard self.reserveServiceAction(for: path, serviceName: nil) else {
+                    self.finishManagement(plan.id, result: .init(outcome: .skipped, message: "A service action already reserves this runner or destination through another path."))
+                    return
+                }
+                additionalReservations.append(path)
+            }
             while !Task.isCancelled {
-                guard self.discoveryRootURL.standardizedFileURL.resolvingSymlinksInPath() == plan.discoveryRootURL else {
+                guard self.discoveryRootURL.standardizedFileURL == submittedRoot else {
                     self.finishManagement(plan.id, result: .init(outcome: .skipped, message: "The discovery root changed. Review this operation again."))
                     return
                 }
                 let evidence = await Task.detached(priority: .userInitiated) {
-                    let candidate = discovery.inspectCandidate(at: plan.directoryURL, canonicalRootURL: plan.discoveryRootURL)
+                    let beforeRoot = RunnerManagementPlan.canonicalURL(submittedRoot)
+                    let beforePaths = resourceURLs.map { RunnerManagementPlan.canonicalURL($0).path }
+                    let candidate = discovery.inspectCandidate(at: plan.directoryURL, canonicalRootURL: canonicalRoot)
                     let service = candidate?.serviceConfig.map { launchd.readStatus(for: $0.serviceName) }
                     let snapshot = candidate.map { logs.readSnapshot(for: $0) }
-                    return (candidate, service, snapshot)
+                    let afterRoot = RunnerManagementPlan.canonicalURL(submittedRoot)
+                    let afterPaths = resourceURLs.map { RunnerManagementPlan.canonicalURL($0).path }
+                    return (candidate, service, snapshot, beforeRoot == canonicalRoot && afterRoot == canonicalRoot,
+                            beforePaths == canonicalPaths && afterPaths == canonicalPaths)
                 }.value
                 guard !Task.isCancelled else { return }
-                guard self.discoveryRootURL.standardizedFileURL.resolvingSymlinksInPath() == plan.discoveryRootURL else {
+                guard self.discoveryRootURL.standardizedFileURL == submittedRoot, evidence.3 else {
                     self.finishManagement(plan.id, result: .init(outcome: .skipped, message: "The discovery root changed. Review this operation again."))
+                    return
+                }
+                guard evidence.4 else {
+                    self.finishManagement(plan.id, result: .init(outcome: .skipped, message: "A reserved runner or destination path changed. Review this operation again."))
                     return
                 }
                 let candidate = evidence.0
@@ -607,7 +642,7 @@ public final class AppState {
                 }
                 self.managementOperations[plan.id]?.state = .running("Applying reviewed changes…")
                 let context = RunnerManagementContext(
-                    candidate: candidate, discoveryRootURL: plan.discoveryRootURL, backupRootURL: backupRoot,
+                    candidate: candidate, discoveryRootURL: canonicalRoot, backupRootURL: backupRoot,
                     reportProgress: { [weak self] stage in
                         await self?.setManagementProgress(plan.id, stage: stage)
                     }, discovery: discovery, launchdReader: launchd, logReader: logs, lifecycle: lifecycle

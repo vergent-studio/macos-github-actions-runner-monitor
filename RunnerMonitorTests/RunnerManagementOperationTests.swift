@@ -176,24 +176,71 @@ struct RunnerManagementOperationTests {
     }
 
     @MainActor
-    @Test("A root change during eligibility inspection prevents an outdated operation")
-    func rootChangedDuringInspection() async throws {
+    @Test("A root selection or alias change during eligibility inspection prevents an outdated operation", arguments: [false, true])
+    func rootChangedDuringInspection(_ retargetAlias: Bool) async throws {
         let fixture = try ManagementFixture()
         defer { fixture.remove() }
         let app = fixture.app()
+        let alias = fixture.temp.appendingPathComponent("root-alias")
         await app.performRefresh()
         let runner = try #require(app.runners.first)
+        if retargetAlias {
+            try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: fixture.root)
+            app.discoveryRootPath = alias.path
+            await Task.yield()
+            while app.isRefreshing { try await Task.sleep(for: .milliseconds(5)) }
+        }
+        await app.performRefresh()
         let gate = InspectionGate()
         fixture.launchd.statusAction = { gate.inspect() }
-        let plan = RunnerManagementPlan(title: "Original root operation", runner: runner, discoveryRootURL: fixture.root)
+        let plan = RunnerManagementPlan(title: "Original root operation", runner: runner, discoveryRootURL: retargetAlias ? alias : fixture.root)
         let id = try #require(app.submitManagementOperation(plan) { _ in .init(outcome: .succeeded, message: "Wrong root executed") })
         while !gate.entered { try await Task.sleep(for: .milliseconds(5)) }
-        app.discoveryRootPath = fixture.temp.appendingPathComponent("different-root").path
+        let other = fixture.temp.appendingPathComponent("different-root")
+        if retargetAlias {
+            try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+            try FileManager.default.removeItem(at: alias)
+            try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: other)
+        } else {
+            app.discoveryRootPath = other.path
+        }
         gate.release()
         await waitForOperation(app, id)
         guard case .completed(let result) = app.managementOperations[id]?.state else { Issue.record("Operation unfinished"); return }
         #expect(result.outcome == .skipped)
         #expect(result.message.contains("root changed"))
+    }
+
+    @MainActor
+    @Test("Canonical destination aliases remain exclusive and retargeting aborts execution")
+    func destinationAliasRetargetedDuringInspection() async throws {
+        let fixture = try ManagementFixture()
+        defer { fixture.remove() }
+        let alias = fixture.temp.appendingPathComponent("destination-alias")
+        let other = fixture.temp.appendingPathComponent("other-root")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: fixture.root)
+        let app = fixture.app()
+        await app.performRefresh()
+        let runner = try #require(app.runners.first)
+        let gate = InspectionGate()
+        fixture.launchd.statusAction = { gate.inspect() }
+        let plan = RunnerManagementPlan(title: "Alias operation", runner: runner, discoveryRootURL: fixture.root)
+        let id = try #require(app.submitManagementOperation(plan, additionalRunnerIDs: [alias.appendingPathComponent("runner-new").path]) { _ in
+            .init(outcome: .succeeded, message: "Unexpected execution")
+        })
+        while !gate.entered { try await Task.sleep(for: .milliseconds(5)) }
+        let conflicting = RunnerManagementPlan(title: "Conflicting destination", directoryURL: fixture.root.appendingPathComponent("runner-new"), discoveryRootURL: fixture.root)
+        #expect(app.submitManagementOperation(conflicting) { _ in .init(outcome: .succeeded, message: "Unexpected conflict") } == nil)
+        try FileManager.default.removeItem(at: alias)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: other)
+        gate.release()
+        await waitForOperation(app, id)
+        guard case .completed(let result) = app.managementOperations[id]?.state else { Issue.record("Operation unfinished"); return }
+        #expect(result.outcome == .skipped)
+        #expect(result.message.contains("path changed"))
+        #expect(app.serviceActionRunnerIDs.isEmpty)
+        #expect(fixture.launchd.mutations.isEmpty)
     }
 
     @MainActor
