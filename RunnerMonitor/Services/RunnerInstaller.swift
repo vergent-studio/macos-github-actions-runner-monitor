@@ -10,9 +10,11 @@ public struct RunnerInstaller: RunnerInstalling {
         #endif
     }
 
+    private let processRunner: any GitHubCommandRunning
     private let download: @Sendable (URL) async throws -> (URL, URLResponse)
-    public init(download: @escaping @Sendable (URL) async throws -> (URL, URLResponse) = { try await URLSession.shared.download(from: $0) }) {
+    public init(processRunner: any GitHubCommandRunning = GitHubProcessRunner(timeoutSeconds: 300, outputLimit: 1024 * 1024), download: @escaping @Sendable (URL) async throws -> (URL, URLResponse) = { try await URLSession.shared.download(from: $0) }) {
         self.download = download
+        self.processRunner = processRunner
     }
 
     public func prepareDistribution(_ package: GitHubRunnerDownload, at directory: URL, progress: @escaping @Sendable (String) async -> Void) async throws {
@@ -43,11 +45,11 @@ public struct RunnerInstaller: RunnerInstalling {
         await progress("Extracting the verified runner package…")
         let extracted = staging.appendingPathComponent("installation")
         try fm.createDirectory(at: extracted, withIntermediateDirectories: false)
-        let listing = try await Self.run(executable: URL(fileURLWithPath: "/usr/bin/tar"), arguments: ["-tzf", archive.path], directory: staging, failOnTruncation: true)
+        let listing = try await run(executable: URL(fileURLWithPath: "/usr/bin/tar"), arguments: ["-tzf", archive.path], directory: staging, failOnTruncation: true)
         guard listing.split(separator: "\n").allSatisfy({ path in
             !path.hasPrefix("/") && !path.split(separator: "/").contains("..")
         }) else { throw RunnerInstallationError.invalid("The runner archive contains an unsafe path.") }
-        _ = try await Self.run(executable: URL(fileURLWithPath: "/usr/bin/tar"), arguments: ["-xzf", archive.path, "--no-same-owner", "--no-same-permissions", "--safe-writes", "-C", extracted.path], directory: staging)
+        _ = try await run(executable: URL(fileURLWithPath: "/usr/bin/tar"), arguments: ["-xzf", archive.path, "--no-same-owner", "--no-same-permissions", "--safe-writes", "-C", extracted.path], directory: staging)
         try Self.validateExtractedInstallation(extracted)
         try Task.checkCancellation()
         guard directory.deletingLastPathComponent().resolvingSymlinksInPath() == parent.resolvingSymlinksInPath(), (try? fm.attributesOfItem(atPath: directory.path)) == nil else { throw RunnerInstallationError.invalid("The destination changed during download. Review the installation directory again.") }
@@ -61,7 +63,7 @@ public struct RunnerInstaller: RunnerInstalling {
         if !configuration.labels.isEmpty { arguments += ["--labels", configuration.labels.joined(separator: ",")] }
         if let group = configuration.groupName { arguments += ["--runnergroup", group] }
         if !configuration.includeDefaultLabels { arguments += ["--no-default-labels"] }
-        _ = try await Self.run(executable: directory.appendingPathComponent("config.sh"), arguments: arguments, directory: directory, token: token)
+        _ = try await run(executable: directory.appendingPathComponent("config.sh"), arguments: arguments, directory: directory, token: token)
         let url = directory.appendingPathComponent(".runner")
         try Self.validateRegularFile(url, in: directory)
         var data = try Data(contentsOf: url)
@@ -75,7 +77,7 @@ public struct RunnerInstaller: RunnerInstalling {
         try Self.validateScript(directory.appendingPathComponent("config.sh"), in: directory)
         guard !FileManager.default.fileExists(atPath: directory.appendingPathComponent(".service").path) else { throw RunnerInstallationError.invalid("Uninstall this runner's local service before removing its registration.") }
         await progress("Removing the runner registration through the official configuration tool…")
-        _ = try await Self.run(executable: directory.appendingPathComponent("config.sh"), arguments: ["remove"], directory: directory, token: token)
+        _ = try await run(executable: directory.appendingPathComponent("config.sh"), arguments: ["remove"], directory: directory, token: token)
         guard !FileManager.default.fileExists(atPath: directory.appendingPathComponent(".runner").path), !FileManager.default.fileExists(atPath: directory.appendingPathComponent(".credentials").path) else { throw RunnerInstallationError.invalid("Runner removal completed with retained registration files. Inspect the runner before configuring it again.") }
     }
 
@@ -101,44 +103,28 @@ public struct RunnerInstaller: RunnerInstalling {
         guard FileManager.default.isExecutableFile(atPath: url.path) else { throw RunnerInstallationError.invalid("The official runner configuration script is not executable.") }
     }
 
-    private static func run(executable: URL, arguments: [String], directory: URL, token: GitHubRunnerToken? = nil, failOnTruncation: Bool = false) async throws -> String {
-        try await Task.detached(priority: .userInitiated) {
-            let process = Process()
-            process.executableURL = executable
-            process.arguments = arguments
-            process.currentDirectoryURL = directory
-            var environment = ProcessInfo.processInfo.environment.filter { key, _ in
-                !key.hasPrefix("ACTIONS_RUNNER_INPUT_") && !["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_DEBUG", "RUNNER_ALLOW_RUNASROOT", "GITHUB_ACTIONS_RUNNER_SERVICE_TEMPLATE"].contains(key)
-            }
-            if let token {
-                guard token.expiresAt > Date() else { throw RunnerInstallationError.invalid("The runner configuration credential expired. Retry with a fresh credential.") }
-                environment["ACTIONS_RUNNER_INPUT_TOKEN"] = token.value
-            }
-            environment["PATH"] = environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
-            process.environment = environment
-            process.standardInput = FileHandle.nullDevice
-            let pipe = Pipe()
-            process.standardOutput = pipe
-            process.standardError = pipe
-            try process.run()
-            var tail = Data()
-            var wasTruncated = false
-            while let chunk = try pipe.fileHandleForReading.read(upToCount: 8192), !chunk.isEmpty {
-                tail.append(chunk)
-                if tail.count > 1024 * 1024 {
-                    wasTruncated = true
-                    tail.removeFirst(tail.count - 1024 * 1024)
-                }
-            }
-            process.waitUntilExit()
-            if failOnTruncation && wasTruncated { throw RunnerInstallationError.invalid("The runner archive listing exceeded the supported inspection limit.") }
-            var output = String(decoding: tail, as: UTF8.self)
-            if let token { output = output.replacingOccurrences(of: token.value, with: "<redacted>") }
-            output = SecretRedactor.redact(output)
-            guard process.terminationStatus == 0 else {
-                throw RunnerInstallationError.invalid("Runner tool exited with status \(process.terminationStatus). \(String(output.suffix(2000)))")
-            }
-            return output
-        }.value
+    private func run(executable: URL, arguments: [String], directory: URL, token: GitHubRunnerToken? = nil, failOnTruncation: Bool = false) async throws -> String {
+        var environment = ProcessInfo.processInfo.environment.filter { key, _ in
+            !key.hasPrefix("ACTIONS_RUNNER_INPUT_") && !["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_DEBUG", "RUNNER_ALLOW_RUNASROOT", "GITHUB_ACTIONS_RUNNER_SERVICE_TEMPLATE"].contains(key)
+        }
+        if let token {
+            guard token.expiresAt > Date() else { throw RunnerInstallationError.invalid("The runner configuration credential expired. Retry with a fresh credential.") }
+            environment["ACTIONS_RUNNER_INPUT_TOKEN"] = token.value
+        }
+        environment["PATH"] = environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+        do {
+            let output = try await processRunner.run(.init(executableURL: executable, arguments: arguments, environment: environment, workingDirectoryURL: directory), onOutput: { _ in })
+            var text = String(decoding: output.stdout + output.stderr, as: UTF8.self)
+            if let token { text = text.replacingOccurrences(of: token.value, with: "<redacted>") }
+            text = SecretRedactor.redact(text)
+            guard output.exitCode == 0 else { throw RunnerInstallationError.invalid("Runner tool exited with status \(output.exitCode). \(String(text.suffix(2000)))") }
+            return text
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            var message = error.localizedDescription.replacingOccurrences(of: "GitHub command", with: "Runner tool").replacingOccurrences(of: "GitHub output", with: "Runner tool output")
+            if let token { message = message.replacingOccurrences(of: token.value, with: "<redacted>") }
+            throw RunnerInstallationError.invalid(SecretRedactor.redact(message))
+        }
     }
 }
