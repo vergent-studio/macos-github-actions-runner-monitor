@@ -10,6 +10,7 @@ public struct RunnerRegistrationMigrationView: View {
     @State private var showReview = false
     @State private var deferUntilIdle = false
     @State private var failure: String?
+    @State private var operationID: UUID?
 
     public init(appState: AppState, runner: Runner) {
         self.appState = appState
@@ -51,6 +52,19 @@ public struct RunnerRegistrationMigrationView: View {
                     if reviewing { ProgressView().controlSize(.small) }
                 }
                 if let failure { Text(failure).foregroundStyle(.orange).textSelection(.enabled) }
+                if let operationID, let operation = appState.managementOperations[operationID] {
+                    switch operation.state {
+                    case .pending(let message):
+                        Text(message)
+                        Button("Cancel pending move") { appState.cancelPendingManagementOperation(operationID) }
+                    case .running(let message): HStack { ProgressView().controlSize(.small); Text(message) }
+                    case .completed(let result):
+                        Text(result.message).foregroundStyle(result.succeeded ? Color.secondary : Color.orange)
+                        if let instructions = result.recoveryInstructions { Text(instructions).font(.callout).textSelection(.enabled) }
+                        if !result.succeeded, let review { Button("Retry reviewed registration move") { submit(review) } }
+                    case .cancelled: Text("Registration move cancelled before execution.")
+                    }
+                }
             }
             .padding(10)
         }
@@ -98,9 +112,7 @@ public struct RunnerRegistrationMigrationView: View {
                 Button("Cancel") { showReview = false }
                 Spacer()
                 Button("Apply registration move") {
-                    if appState.submitRegistrationMigration(for: runner.id, request: request, deferUntilIdle: deferUntilIdle) == nil {
-                        failure = "Another operation owns this runner, or the target changed. Refresh and review the move again."
-                    }
+                    submit(request)
                     showReview = false
                 }
                 .buttonStyle(.borderedProminent)
@@ -109,4 +121,9 @@ public struct RunnerRegistrationMigrationView: View {
         .padding(24)
         .frame(width: 580)
     }
+    private func submit(_ request: RunnerRegistrationTransitionRequest) {
+        operationID = appState.submitRegistrationMigration(for: runner.id, request: request, deferUntilIdle: deferUntilIdle)
+        failure = operationID == nil ? "Another operation owns this runner, or the target changed. Refresh and review the move again." : nil
+    }
+
 }
