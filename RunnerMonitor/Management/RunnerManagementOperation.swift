@@ -19,7 +19,7 @@ public struct RunnerManagementPlan: Identifiable, Sendable, Equatable {
         self.title = title
         runnerID = runner.id
         directoryURL = runner.directoryURL
-        self.discoveryRootURL = discoveryRootURL.standardizedFileURL.resolvingSymlinksInPath()
+        self.discoveryRootURL = discoveryRootURL.standardizedFileURL
         expectedRegistration = runner.registration
         expectedServiceConfig = runner.serviceConfig
         requiresExistingRunner = true
@@ -32,12 +32,24 @@ public struct RunnerManagementPlan: Identifiable, Sendable, Equatable {
         self.title = title
         self.directoryURL = directoryURL.standardizedFileURL
         runnerID = self.directoryURL.path
-        self.discoveryRootURL = discoveryRootURL.standardizedFileURL.resolvingSymlinksInPath()
+        self.discoveryRootURL = discoveryRootURL.standardizedFileURL
         expectedRegistration = nil
         expectedServiceConfig = nil
         requiresExistingRunner = false
         requiresIdle = false
     }
+    /// Filesystem inspection: call only from a detached operation. Foundation does
+    /// not reliably resolve an alias when its final child does not exist yet.
+    static func canonicalURL(_ url: URL) -> URL {
+        var ancestor = url.standardizedFileURL
+        var suffix: [String] = []
+        while !FileManager.default.fileExists(atPath: ancestor.path), ancestor.path != "/" {
+            suffix.insert(ancestor.lastPathComponent, at: 0)
+            ancestor.deleteLastPathComponent()
+        }
+        return suffix.reduce(ancestor.resolvingSymlinksInPath()) { $0.appendingPathComponent($1) }.standardizedFileURL
+    }
+
 }
 
 public struct RunnerManagementResult: Sendable, Equatable {
