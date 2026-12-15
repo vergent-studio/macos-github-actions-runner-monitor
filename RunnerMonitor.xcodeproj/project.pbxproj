@@ -37,6 +37,7 @@
 		A118B4000000000000000000 /* GitHubManagementView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A218B4000000000000000000 /* GitHubManagementView.swift */; };
 		A118B5000000000000000000 /* GitHubManagementTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A218B5000000000000000000 /* GitHubManagementTests.swift */; };
 		A118B5000000000000000001 /* GitHubSecurityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A218B5000000000000000001 /* GitHubSecurityTests.swift */; };
+		A118B5000000000000000002 /* RunnerInstallerSafetyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A218B5000000000000000002 /* RunnerInstallerSafetyTests.swift */; };
 		A120D1000000000000000000 /* RunnerMetadataEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A220D1000000000000000000 /* RunnerMetadataEditor.swift */; };
 		A120D2000000000000000000 /* RunnerMetadataEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A220D2000000000000000000 /* RunnerMetadataEditorView.swift */; };
 		A120D3000000000000000000 /* RunnerMetadataTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A220D3000000000000000000 /* RunnerMetadataTests.swift */; };
@@ -97,6 +98,7 @@
 		A218B4000000000000000000 /* GitHubManagementView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHubManagementView.swift; sourceTree = "<group>"; };
 		A218B5000000000000000000 /* GitHubManagementTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHubManagementTests.swift; sourceTree = "<group>"; };
 		A218B5000000000000000001 /* GitHubSecurityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHubSecurityTests.swift; sourceTree = "<group>"; };
+		A218B5000000000000000002 /* RunnerInstallerSafetyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerInstallerSafetyTests.swift; sourceTree = "<group>"; };
 		A220D1000000000000000000 /* RunnerMetadataEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Management/RunnerMetadataEditor.swift"; sourceTree = "<group>"; };
 		A220D2000000000000000000 /* RunnerMetadataEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RunnerMetadataEditorView.swift"; sourceTree = "<group>"; };
 		A220D3000000000000000000 /* RunnerMetadataTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RunnerMetadataTests.swift"; sourceTree = "<group>"; };
@@ -237,6 +239,7 @@
 			children = (
 				A218B5000000000000000001 /* GitHubSecurityTests.swift */,
 				A220D3000000000000000000 /* RunnerMetadataTests.swift */,
+				A218B5000000000000000002 /* RunnerInstallerSafetyTests.swift */,
 				B24200030000000000000001 /* RunnerRelocationTests.swift */,
 				C25200000000000000000003 /* RunnerRemovalTests.swift */,
 				B90200040000000000000001 /* RunnerManagementOperationTests.swift */,
@@ -391,6 +394,7 @@
 			files = (
 				A118B5000000000000000001 /* GitHubSecurityTests.swift in Sources */,
 				A120D3000000000000000000 /* RunnerMetadataTests.swift in Sources */,
+				A118B5000000000000000002 /* RunnerInstallerSafetyTests.swift in Sources */,
 				B24100030000000000000001 /* RunnerRelocationTests.swift in Sources */,
 				C25100000000000000000003 /* RunnerRemovalTests.swift in Sources */,
 				B90100040000000000000001 /* RunnerManagementOperationTests.swift in Sources */,
