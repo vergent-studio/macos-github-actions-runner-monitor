@@ -130,6 +130,48 @@ struct RunnerRemovalTests {
     }
 
     @MainActor
+    @Test("A remote failure after service removal retains files and permits a safe retry")
+    func partialRemovalRetry() async throws {
+        let fixture = try RemovalFixture()
+        defer { fixture.cleanup() }
+        let app = fixture.app()
+        await app.performRefresh()
+        await fixture.github.failNextRemoval()
+        let request = RunnerRemovalRequest(account: fixture.account, removeRegistration: true, uninstallService: true)
+        let first = try #require(app.submitRunnerRemoval(for: fixture.directory.path, request: request))
+        await wait(app, first)
+        guard case .completed(let failed) = app.managementOperations[first]?.state else { Issue.record("No result"); return }
+        #expect(!failed.succeeded)
+        #expect(!failed.completedSteps.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: fixture.directory.appendingPathComponent(".runner").path))
+        let second = try #require(app.submitRunnerRemoval(for: fixture.directory.path, request: request))
+        await wait(app, second)
+        guard case .completed(let recovered) = app.managementOperations[second]?.state else { Issue.record("No retry result"); return }
+        #expect(recovered.succeeded)
+        #expect(await fixture.github.removedIDs == [42])
+        #expect(FileManager.default.fileExists(atPath: fixture.directory.appendingPathComponent("_work/keep.txt").path))
+    }
+
+    @MainActor
+    @Test("Work shared with another runner is retained before any removal mutation")
+    func sharedWorkRetained() async throws {
+        let fixture = try RemovalFixture()
+        defer { fixture.cleanup() }
+        let second = fixture.root.appendingPathComponent("runner-other")
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+        try JSONSerialization.data(withJSONObject: ["agentId": 43, "agentName": "other", "gitHubUrl": "https://github.com/example", "workFolder": fixture.directory.appendingPathComponent("_work").path]).write(to: second.appendingPathComponent(".runner"))
+        let app = fixture.app()
+        await app.performRefresh()
+        let id = try #require(app.submitRunnerRemoval(for: fixture.directory.path, request: .init(uninstallService: true, deleteWorkFiles: true)))
+        await wait(app, id)
+        guard case .completed(let result) = app.managementOperations[id]?.state else { Issue.record("No result"); return }
+        #expect(!result.succeeded)
+        #expect(result.completedSteps.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: fixture.directory.appendingPathComponent("_work/keep.txt").path))
+        #expect(FileManager.default.fileExists(atPath: fixture.plist.path))
+    }
+
+    @MainActor
     private func wait(_ app: AppState, _ id: UUID) async {
         let deadline = ContinuousClock.now.advanced(by: .seconds(3))
         while app.managementOperations[id]?.state.isFinished != true, ContinuousClock.now < deadline {
@@ -153,6 +195,8 @@ private final class RemovalLaunchd: LaunchdServiceControlling, @unchecked Sendab
 private actor RemovalGitHub: GitHubManaging {
     var removedIDs: [Int] = []
     var deny = false
+    private var failRemoval = false
+    func failNextRemoval() { failRemoval = true }
     func setDenied() { deny = true }
     func accounts() async throws -> [GitHubAccount] { [] }
     func connectAccount(host: String, progress: @escaping @Sendable (String) -> Void) async throws -> [GitHubAccount] { [] }
@@ -167,7 +211,10 @@ private actor RemovalGitHub: GitHubManaging {
     func removalToken(target: GitHubRunnerTarget, account: GitHubAccount) async throws -> GitHubRunnerToken { throw CancellationError() }
     func setCustomLabels(_ labels: [String], runnerID: Int, target: GitHubRunnerTarget, account: GitHubAccount) async throws -> [GitHubRunnerLabel] { [] }
     func moveRunner(_ runnerID: Int, toGroupID: Int, target: GitHubRunnerTarget, account: GitHubAccount) async throws {}
-    func removeRunner(_ runnerID: Int, target: GitHubRunnerTarget, account: GitHubAccount) async throws { removedIDs.append(runnerID) }
+    func removeRunner(_ runnerID: Int, target: GitHubRunnerTarget, account: GitHubAccount) async throws {
+        if failRemoval { failRemoval = false; throw GitHubManagementError.unavailable("Fixture removal failed") }
+        removedIDs.append(runnerID)
+    }
 }
 
 private struct RemovalFixture {
