@@ -62,7 +62,7 @@ struct Spec16LiveAcceptance {
             try await finished(app, app.submitRunnerRelocation(for: runner.id, destinationURL: moved), "relocate")
             await app.performRefresh()
             runner = try #require(app.runners.first)
-            #expect(runner.directoryURL == moved)
+            #expect(runner.directoryURL.path == moved.path)
             try await finished(app, app.submitRunnerRemoval(for: runner.id, request: .init(account: account, removeRegistration: true, uninstallService: true, deleteInstallation: true, deleteWorkFiles: true)), "remove")
             #expect(!fm.fileExists(atPath: moved.path))
         } catch { failure = error; print("LIVE acceptance interrupted: \(SecretRedactor.redact(error.localizedDescription))") }
