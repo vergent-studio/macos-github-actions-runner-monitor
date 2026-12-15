@@ -22,9 +22,14 @@ struct GitHubManagementTests {
 private actor GitHubFixtureProvider: GitHubManaging {
     let delayFirst: Bool
     init(delayFirst: Bool = false) { self.delayFirst = delayFirst }
+    private var delayAccounts = false
+    func delayAccountReads() { delayAccounts = true }
     let first = GitHubAccount(host: "github.com", login: "operator")
     let second = GitHubAccount(host: "github.com", login: "second-operator")
-    func accounts() async throws -> [GitHubAccount] { [first, second] }
+    func accounts() async throws -> [GitHubAccount] {
+        if delayAccounts { try await Task.sleep(for: .milliseconds(100)) }
+        return [first, second]
+    }
     func targets(for account: GitHubAccount) async throws -> [GitHubRunnerTarget] {
         if account == first && delayFirst { try await Task.sleep(for: .milliseconds(100)) }
         return account == first ? [
@@ -48,6 +53,22 @@ private actor GitHubFixtureProvider: GitHubManaging {
 }
 
 extension GitHubManagementTests {
+    @MainActor
+    @Test("Refreshing accounts preserves a target chosen while the request is pending")
+    func refreshingAccountsPreservesTarget() async throws {
+        let provider = GitHubFixtureProvider()
+        let app = AppState(autoStartLoop: false, githubProvider: provider)
+        await app.github.refreshAccounts()
+        await provider.delayAccountReads()
+        let refreshing = Task { await app.github.refreshAccounts() }
+        while app.github.accountState != .loading { await Task.yield() }
+        let target = try #require(app.github.targets.first)
+        await app.github.selectTarget(target)
+        await refreshing.value
+        #expect(app.github.selectedTarget == target)
+        #expect(app.github.inventory?.runners.first?.id == 41)
+    }
+
     @MainActor
     @Test("CLI account binding ignores inherited credentials and decodes every inventory page")
     func identityAndPagination() async throws {

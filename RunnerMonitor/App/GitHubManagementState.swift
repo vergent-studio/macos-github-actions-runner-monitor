@@ -34,20 +34,22 @@ public final class GitHubManagementState {
     public func refreshAccounts() async {
         accountGeneration += 1
         let generation = accountGeneration
+        let selectionGeneration = targetGeneration
         accountState = .loading
         do {
             let loaded = try await provider.accounts()
             guard generation == accountGeneration else { return }
             accounts = loaded
             accountState = .loaded
+            guard selectionGeneration == targetGeneration else { return }
             let previous = selectedAccount
             let account = loaded.first { $0.id == previous?.id } ?? loaded.first { $0.isActive } ?? loaded.first
-            await selectAccount(account)
+            if account?.id != selectedAccount?.id || targetState == .idle {
+                await selectAccount(account)
+            }
         } catch {
             guard generation == accountGeneration else { return }
-            accounts = []
             accountState = .failed(Self.message(error))
-            await selectAccount(nil)
         }
     }
 
