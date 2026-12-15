@@ -40,6 +40,13 @@ public final class AppState {
     public private(set) var isRestartingAll = false
     public private(set) var restartAllResults: [String: RunnerServiceActionResult] = [:]
 
+    public private(set) var managementOperations: [UUID: RunnerManagementOperation] = [:]
+    @ObservationIgnored private var managementTasks: [UUID: Task<Void, Never>] = [:]
+
+    public var hasPendingManagementOperations: Bool {
+        managementOperations.values.contains { $0.state.isPending }
+    }
+
     public var serviceActionRunnerIDs: Set<String> {
         Set(reservedServiceActions.keys)
     }
@@ -513,6 +520,120 @@ public final class AppState {
         return await Task.detached(priority: .userInitiated) {
             setup.buildSetupPlan(in: rootURL)
         }.value
+    }
+
+    // MARK: - Reviewed Management Operations
+
+    @discardableResult
+    public func submitManagementOperation(
+        _ plan: RunnerManagementPlan,
+        deferUntilIdle: Bool = false,
+        execute: @escaping @Sendable (RunnerManagementContext) async -> RunnerManagementResult
+    ) -> UUID? {
+        guard reserveServiceAction(for: plan.runnerID, serviceName: plan.expectedServiceConfig?.serviceName) else { return nil }
+        managementOperations[plan.id] = RunnerManagementOperation(plan: plan, state: .pending("Checking runner activity…"))
+        let discovery = self.discovery
+        let launchd = launchdReader
+        let logs = logReader
+        let lifecycle = serviceLifecycle
+        let backupRoot = setupBackupRootURL
+        managementTasks[plan.id] = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                self.releaseServiceAction(for: plan.runnerID)
+                self.managementTasks.removeValue(forKey: plan.id)
+            }
+            while !Task.isCancelled {
+                guard self.discoveryRootURL.standardizedFileURL.resolvingSymlinksInPath() == plan.discoveryRootURL else {
+                    self.finishManagement(plan.id, result: .init(outcome: .skipped, message: "The discovery root changed. Review this operation again."))
+                    return
+                }
+                let evidence = await Task.detached(priority: .userInitiated) {
+                    let candidate = discovery.inspectCandidate(at: plan.directoryURL, canonicalRootURL: plan.discoveryRootURL)
+                    let service = candidate?.serviceConfig.map { launchd.readStatus(for: $0.serviceName) }
+                    let snapshot = candidate.map { logs.readSnapshot(for: $0) }
+                    return (candidate, service, snapshot)
+                }.value
+                guard !Task.isCancelled else { return }
+                guard self.discoveryRootURL.standardizedFileURL.resolvingSymlinksInPath() == plan.discoveryRootURL else {
+                    self.finishManagement(plan.id, result: .init(outcome: .skipped, message: "The discovery root changed. Review this operation again."))
+                    return
+                }
+                let candidate = evidence.0
+                if plan.requiresExistingRunner {
+                    guard let candidate, !candidate.escapedRootBoundary,
+                          candidate.registration == plan.expectedRegistration,
+                          candidate.serviceConfig == plan.expectedServiceConfig else {
+                        self.finishManagement(plan.id, result: .init(outcome: .skipped, message: "The runner configuration changed. Review this operation again."))
+                        return
+                    }
+                }
+                if plan.requiresIdle, let service = evidence.1, let snapshot = evidence.2,
+                   let refusal = lifecycle.refusalToInterrupt(service: service, logs: snapshot) {
+                    if !deferUntilIdle {
+                        self.finishManagement(plan.id, result: .init(outcome: .skipped, message: refusal.message))
+                        return
+                    }
+                    self.managementOperations[plan.id]?.state = .pending(refusal.message)
+                    do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                    continue
+                }
+                if plan.requiresIdle, let snapshot = evidence.2,
+                   (snapshot.isManualSession && !snapshot.sessionExited || snapshot.hasPendingJob || snapshot.currentJob != nil) {
+                    if !deferUntilIdle {
+                        self.finishManagement(plan.id, result: .init(outcome: .skipped, message: "Runner activity cannot safely be interrupted."))
+                        return
+                    }
+                    self.managementOperations[plan.id]?.state = .pending("Waiting for the current runner job or session to finish.")
+                    do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                    continue
+                }
+                self.managementOperations[plan.id]?.state = .running("Applying reviewed changes…")
+                let context = RunnerManagementContext(
+                    candidate: candidate, discoveryRootURL: plan.discoveryRootURL, backupRootURL: backupRoot,
+                    reportProgress: { [weak self] stage in
+                        await self?.setManagementProgress(plan.id, stage: stage)
+                    }, discovery: discovery, launchdReader: launchd, logReader: logs, lifecycle: lifecycle
+                )
+                let result = await Task.detached(priority: .userInitiated) { await execute(context) }.value
+                await self.performRefresh()
+                self.finishManagement(plan.id, result: result)
+                return
+            }
+        }
+        return plan.id
+    }
+
+    public func cancelPendingManagementOperation(_ id: UUID) {
+        guard managementOperations[id]?.state.isPending == true else { return }
+        managementTasks[id]?.cancel()
+        managementOperations[id]?.state = .cancelled
+    }
+
+    public func cancelPendingManagementOperations() {
+        for operation in managementOperations.values where operation.state.isPending {
+            cancelPendingManagementOperation(operation.id)
+        }
+    }
+
+    private func setManagementProgress(_ id: UUID, stage: String) {
+        guard managementOperations[id]?.state.isFinished == false else { return }
+        managementOperations[id]?.state = .running(SecretRedactor.redact(stage))
+    }
+
+    private func finishManagement(_ id: UUID, result: RunnerManagementResult) {
+        managementOperations[id]?.state = .completed(result)
+    }
+
+    @discardableResult
+    public func submitSupervisionChange(
+        for runnerID: String, settings: RunnerSupervisionSettings, deferUntilIdle: Bool = false
+    ) -> UUID? {
+        guard let runner = runners.first(where: { $0.id == runnerID }) else { return nil }
+        let plan = RunnerManagementPlan(title: "Update service supervision", runner: runner, discoveryRootURL: discoveryRootURL)
+        return submitManagementOperation(plan, deferUntilIdle: deferUntilIdle) { context in
+            await RunnerSupervisionEditor.apply(settings, context: context)
+        }
     }
 
     // MARK: - Private Helpers

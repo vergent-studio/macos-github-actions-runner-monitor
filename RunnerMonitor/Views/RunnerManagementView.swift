@@ -77,6 +77,8 @@ public struct RunnerManagementView: View {
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(8)
                                 }
+                                RunnerSupervisionEditorView(appState: appState, runner: runner)
+                                    .id(runner.id)
                                 RunnerRow(
                                     runner: runner,
                                     isRestarting: appState.serviceActionRunnerIDs.contains(runner.id),

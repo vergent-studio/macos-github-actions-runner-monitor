@@ -190,7 +190,7 @@ public struct ServiceSetupManager: Sendable {
                                 action: .none,
                                 isCurrentlyRunning: isRunning,
                                 isCurrentlyBusy: isBusy,
-                                explanation: "LaunchAgent \(svcName) is already installed with RunAtLoad, KeepAlive, and ThrottleInterval=30.",
+                                explanation: "LaunchAgent \(svcName) is already installed with KeepAlive and ThrottleInterval=\(svcConfig.throttleInterval ?? 30).",
                                 rollbackInstructions: rollbackCmd
                             )
                         )
