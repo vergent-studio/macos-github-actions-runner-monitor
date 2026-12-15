@@ -89,13 +89,13 @@ struct GitHubSecurityTests {
 
     @Test("A descendant retaining the output pipe cannot block completion")
     func descendantPipe() async throws {
-        let script = try executable("/bin/sleep 2 &\nprintf 'complete'\nexit 0\n")
+        let script = try executable("/bin/sleep 10 &\nprintf 'complete'\nexit 0\n")
         defer { try? FileManager.default.removeItem(at: script.deletingLastPathComponent()) }
         let start = ContinuousClock.now
         let output = try await GitHubProcessRunner(timeoutSeconds: 5).run(.init(executableURL: script, arguments: [], environment: [:])) { _ in }
         #expect(output.exitCode == 0)
         #expect(String(decoding: output.stdout, as: UTF8.self) == "complete")
-        #expect(start.duration(to: .now) < .seconds(1))
+        #expect(start.duration(to: .now) < .seconds(3))
     }
 
     private func executable(_ body: String) throws -> URL {
