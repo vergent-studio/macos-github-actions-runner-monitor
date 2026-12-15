@@ -13,6 +13,7 @@ enum RunnerWindowSizing {
 public struct RunnerManagementView: View {
     public static let windowID = "runner-management"
     @Bindable var appState: AppState
+    @State private var showingInstallation = false
 
     public init(appState: AppState) { self.appState = appState }
 
@@ -45,6 +46,7 @@ public struct RunnerManagementView: View {
                         .tag(runner.id)
                     }
                     .accessibilityLabel("Local runners")
+                    Button("Add Runner…") { showingInstallation = true }
                     Button("Refresh runner status") { appState.triggerImmediateRefresh() }
                 } else {
                     Text("Preferences apply across all local runners.")
@@ -97,6 +99,7 @@ public struct RunnerManagementView: View {
                                 Text(appState.runners.isEmpty ? "No local runners discovered. Choose the discovery root in App Settings." : "Select a runner to inspect its installation and service health.")
                                     .foregroundStyle(.secondary)
                             }
+                            RunnerInstallationHistoryView(appState: appState)
                             GitHubManagementView(state: appState.github, runner: selectedRunner)
                             ServiceSupervisionView(appState: appState)
                             RunnerManagementHistoryView(appState: appState)
@@ -113,6 +116,7 @@ public struct RunnerManagementView: View {
             if appState.runners.isEmpty { await appState.performRefresh() }
             reconcileSelection()
         }
+        .sheet(isPresented: $showingInstallation) { RunnerInstallationView(appState: appState) }
         .onChange(of: appState.runners.map(\.id)) { _, _ in reconcileSelection() }
     }
 

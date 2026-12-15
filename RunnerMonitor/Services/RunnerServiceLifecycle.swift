@@ -95,9 +95,12 @@ struct RunnerServiceLifecycle: Sendable {
         let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.")
         guard serviceName.hasPrefix("actions.runner."),
               serviceName.unicodeScalars.allSatisfy(allowed.contains) else { return nil }
-        let plist = url.standardizedFileURL.resolvingSymlinksInPath()
-        let expected = launchAgents.standardizedFileURL.resolvingSymlinksInPath().appendingPathComponent("\(serviceName).plist")
-        return plist.path == expected.path ? plist : nil
+        let parent = url.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath()
+        let allowedParent = launchAgents.standardizedFileURL.resolvingSymlinksInPath()
+        guard parent.path == allowedParent.path, url.lastPathComponent == "\(serviceName).plist" else { return nil }
+        let expected = parent.appendingPathComponent("\(serviceName).plist")
+        let resolved = expected.resolvingSymlinksInPath()
+        return resolved.path == expected.path ? expected : nil
     }
 
     static func isRunnerScript(_ program: String, in directory: URL) -> Bool {

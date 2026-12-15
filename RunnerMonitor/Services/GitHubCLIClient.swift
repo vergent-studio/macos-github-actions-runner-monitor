@@ -7,11 +7,13 @@ public struct GitHubCommand: Sendable {
     public let arguments: [String]
     public let environment: [String: String]
     public let input: Data?
-    public init(executableURL: URL, arguments: [String], environment: [String: String], input: Data? = nil) {
+    public let workingDirectoryURL: URL?
+    public init(executableURL: URL, arguments: [String], environment: [String: String], input: Data? = nil, workingDirectoryURL: URL? = nil) {
         self.executableURL = executableURL
         self.arguments = arguments
         self.environment = environment
         self.input = input
+        self.workingDirectoryURL = workingDirectoryURL
     }
 }
 
@@ -65,6 +67,7 @@ private final class GitHubProcessExecution: @unchecked Sendable {
         process.executableURL = command.executableURL
         process.arguments = command.arguments
         process.environment = command.environment
+        process.currentDirectoryURL = command.workingDirectoryURL
         let stdout = Pipe()
         let stderr = Pipe()
         let stdin = Pipe()
