@@ -47,6 +47,10 @@
 		C25100000000000000000002 /* RunnerRemovalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C25200000000000000000002 /* RunnerRemovalView.swift */; };
 		C25100000000000000000003 /* RunnerRemovalTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C25200000000000000000003 /* RunnerRemovalTests.swift */; };
 		C25100000000000000000004 /* RunnerManagementHistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C25200000000000000000004 /* RunnerManagementHistoryView.swift */; };
+		A1B000010000000000000001 /* RunnerInstallation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2B000010000000000000001 /* RunnerInstallation.swift */; };
+		A1B000020000000000000001 /* RunnerInstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2B000020000000000000001 /* RunnerInstaller.swift */; };
+		A1B000030000000000000001 /* RunnerInstallationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2B000030000000000000001 /* RunnerInstallationView.swift */; };
+		A1B000040000000000000001 /* RunnerInstallationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2B000040000000000000001 /* RunnerInstallationTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -103,6 +107,10 @@
 		C25200000000000000000002 /* RunnerRemovalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/RunnerRemovalView.swift"; sourceTree = "<group>"; };
 		C25200000000000000000003 /* RunnerRemovalTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RunnerRemovalTests.swift"; sourceTree = "<group>"; };
 		C25200000000000000000004 /* RunnerManagementHistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/RunnerManagementHistoryView.swift"; sourceTree = "<group>"; };
+		A2B000010000000000000001 /* RunnerInstallation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerInstallation.swift; sourceTree = "<group>"; };
+		A2B000020000000000000001 /* RunnerInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerInstaller.swift; sourceTree = "<group>"; };
+		A2B000030000000000000001 /* RunnerInstallationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerInstallationView.swift; sourceTree = "<group>"; };
+		A2B000040000000000000001 /* RunnerInstallationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerInstallationTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -144,6 +152,7 @@
 				B90200030000000000000001 /* RunnerSupervisionEditorView.swift */,
 				B90200020000000000000001 /* RunnerSupervisionEditor.swift */,
 				B90200010000000000000001 /* RunnerManagementOperation.swift */,
+				A2B000010000000000000001 /* RunnerInstallation.swift */,
 				A50000030000000000000001 /* App */,
 				A50000040000000000000001 /* Models */,
 				A50000050000000000000001 /* Services */,
@@ -179,6 +188,7 @@
 			isa = PBXGroup;
 			children = (
 				A218B3000000000000000000 /* GitHubCLIClient.swift */,
+				A2B000020000000000000001 /* RunnerInstaller.swift */,
 				A20000060000000000000001 /* SecretRedactor.swift */,
 				A20000070000000000000001 /* RunnerDiscovery.swift */,
 				A20000080000000000000001 /* LaunchdStatusReader.swift */,
@@ -201,6 +211,7 @@
 				A200000F0000000000000001 /* LogViewer.swift */,
 				A20000100000000000000001 /* SettingsView.swift */,
 				A200001A0000000000000001 /* RunnerManagementView.swift */,
+				A2B000030000000000000001 /* RunnerInstallationView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -230,6 +241,7 @@
 				C25200000000000000000003 /* RunnerRemovalTests.swift */,
 				B90200040000000000000001 /* RunnerManagementOperationTests.swift */,
 				A218B5000000000000000000 /* GitHubManagementTests.swift */,
+				A2B000040000000000000001 /* RunnerInstallationTests.swift */,
 				A20000120000000000000001 /* RunnerMonitorTests.swift */,
 			);
 			path = RunnerMonitorTests;
@@ -346,8 +358,10 @@
 				C25100000000000000000001 /* RunnerRemoval.swift in Sources */,
 				A118B4000000000000000000 /* GitHubManagementView.swift in Sources */,
 				A118B3000000000000000000 /* GitHubCLIClient.swift in Sources */,
+				A1B000020000000000000001 /* RunnerInstaller.swift in Sources */,
 				A118B2000000000000000000 /* GitHubManagementState.swift in Sources */,
 				A118B1000000000000000000 /* GitHubManagement.swift in Sources */,
+				A1B000010000000000000001 /* RunnerInstallation.swift in Sources */,
 				A10000010000000000000001 /* RunnerMonitorApp.swift in Sources */,
 				A10000020000000000000001 /* AppState.swift in Sources */,
 				A10000030000000000000001 /* RunnerStatus.swift in Sources */,
@@ -366,6 +380,7 @@
 				A100000F0000000000000001 /* LogViewer.swift in Sources */,
 				A10000100000000000000001 /* SettingsView.swift in Sources */,
 				A100001A0000000000000001 /* RunnerManagementView.swift in Sources */,
+				A1B000030000000000000001 /* RunnerInstallationView.swift in Sources */,
 				A10000110000000000000001 /* ServiceSetupManager.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -380,6 +395,7 @@
 				C25100000000000000000003 /* RunnerRemovalTests.swift in Sources */,
 				B90100040000000000000001 /* RunnerManagementOperationTests.swift in Sources */,
 				A118B5000000000000000000 /* GitHubManagementTests.swift in Sources */,
+				A1B000040000000000000001 /* RunnerInstallationTests.swift in Sources */,
 				A10000120000000000000001 /* RunnerMonitorTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
