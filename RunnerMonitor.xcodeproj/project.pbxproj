@@ -52,6 +52,8 @@
 		A1B000020000000000000001 /* RunnerInstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2B000020000000000000001 /* RunnerInstaller.swift */; };
 		A1B000030000000000000001 /* RunnerInstallationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2B000030000000000000001 /* RunnerInstallationView.swift */; };
 		A1B000040000000000000001 /* RunnerInstallationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2B000040000000000000001 /* RunnerInstallationTests.swift */; };
+		A122D1000000000000000000 /* RunnerRegistrationTransition.swift in Sources */ = {isa = PBXBuildFile; fileRef = A222D1000000000000000000 /* RunnerRegistrationTransition.swift */; };
+		A122D2000000000000000000 /* RunnerRegistrationTransitionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A222D2000000000000000000 /* RunnerRegistrationTransitionTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -113,6 +115,8 @@
 		A2B000020000000000000001 /* RunnerInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerInstaller.swift; sourceTree = "<group>"; };
 		A2B000030000000000000001 /* RunnerInstallationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerInstallationView.swift; sourceTree = "<group>"; };
 		A2B000040000000000000001 /* RunnerInstallationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerInstallationTests.swift; sourceTree = "<group>"; };
+		A222D1000000000000000000 /* RunnerRegistrationTransition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Management/RunnerRegistrationTransition.swift"; sourceTree = "<group>"; };
+		A222D2000000000000000000 /* RunnerRegistrationTransitionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RunnerRegistrationTransitionTests.swift"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -154,6 +158,7 @@
 				B90200030000000000000001 /* RunnerSupervisionEditorView.swift */,
 				B90200020000000000000001 /* RunnerSupervisionEditor.swift */,
 				B90200010000000000000001 /* RunnerManagementOperation.swift */,
+				A222D1000000000000000000 /* RunnerRegistrationTransition.swift */,
 				A2B000010000000000000001 /* RunnerInstallation.swift */,
 				A50000030000000000000001 /* App */,
 				A50000040000000000000001 /* Models */,
@@ -244,6 +249,7 @@
 				C25200000000000000000003 /* RunnerRemovalTests.swift */,
 				B90200040000000000000001 /* RunnerManagementOperationTests.swift */,
 				A218B5000000000000000000 /* GitHubManagementTests.swift */,
+				A222D2000000000000000000 /* RunnerRegistrationTransitionTests.swift */,
 				A2B000040000000000000001 /* RunnerInstallationTests.swift */,
 				A20000120000000000000001 /* RunnerMonitorTests.swift */,
 			);
@@ -364,6 +370,7 @@
 				A1B000020000000000000001 /* RunnerInstaller.swift in Sources */,
 				A118B2000000000000000000 /* GitHubManagementState.swift in Sources */,
 				A118B1000000000000000000 /* GitHubManagement.swift in Sources */,
+				A122D1000000000000000000 /* RunnerRegistrationTransition.swift in Sources */,
 				A1B000010000000000000001 /* RunnerInstallation.swift in Sources */,
 				A10000010000000000000001 /* RunnerMonitorApp.swift in Sources */,
 				A10000020000000000000001 /* AppState.swift in Sources */,
@@ -399,6 +406,7 @@
 				C25100000000000000000003 /* RunnerRemovalTests.swift in Sources */,
 				B90100040000000000000001 /* RunnerManagementOperationTests.swift in Sources */,
 				A118B5000000000000000000 /* GitHubManagementTests.swift in Sources */,
+				A122D2000000000000000000 /* RunnerRegistrationTransitionTests.swift in Sources */,
 				A1B000040000000000000001 /* RunnerInstallationTests.swift in Sources */,
 				A10000120000000000000001 /* RunnerMonitorTests.swift in Sources */,
 			);
