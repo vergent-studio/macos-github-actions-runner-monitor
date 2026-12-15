@@ -21,6 +21,7 @@ public enum SetupPlanScanState: Sendable, Equatable {
 public final class AppState {
     // MARK: - Observable State
 
+    public let managementDrafts = RunnerManagementDrafts()
     public let metadata: RunnerMetadataState
     public let github: GitHubManagementState
     public var runners: [Runner] = []

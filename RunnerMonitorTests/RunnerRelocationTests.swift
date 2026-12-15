@@ -5,6 +5,31 @@ import Testing
 @Suite("Runner relocation")
 struct RunnerRelocationTests {
     @MainActor
+    @Test("Relocation waits for verified unload before moving files", arguments: ["delayed", "unknown", "replacement"])
+    func verifiesUnloadBeforeMovement(mode: String) async throws {
+        let fixture = try RelocationFixture()
+        defer { fixture.remove() }
+        fixture.launchd.unloadMode = mode
+        fixture.launchd.originalDirectory = fixture.runner
+        let app = fixture.app()
+        await app.performRefresh()
+        let destination = fixture.root.appendingPathComponent("runner-moved")
+        let id = try #require(app.submitRunnerRelocation(for: fixture.runner.path, destinationURL: destination))
+        await waitForOperation(app, id)
+        guard case .completed(let result) = app.managementOperations[id]?.state else { Issue.record("Operation unfinished"); return }
+        if mode == "delayed" {
+            #expect(result.succeeded)
+            #expect(fixture.launchd.unloadReadCount >= 3)
+            #expect(!fixture.launchd.movedBeforeUnload)
+        } else {
+            #expect(!result.succeeded)
+            #expect(FileManager.default.fileExists(atPath: fixture.runner.path))
+            #expect(!FileManager.default.fileExists(atPath: destination.path))
+            #expect(!fixture.launchd.mutations.contains("bootstrap"))
+        }
+    }
+
+    @MainActor
     @Test("Relocation preserves registration, custom policy and work files while updating selection")
     func relocatesStoppedRunner() async throws {
         let fixture = try RelocationFixture()
@@ -285,18 +310,34 @@ private final class RelocationLaunchd: LaunchdServiceControlling, @unchecked Sen
     private let lock = NSLock()
     private var snapshots: [String: LaunchdServiceSnapshot] = [:]
     private var recorded: [String] = []
+    var unloadMode: String?
+    var originalDirectory: URL?
+    private var waitingForUnload = false
+    private var unloadReads = 0
+    private var prematureMovement = false
+    var unloadReadCount: Int { lock.withLock { unloadReads } }
+    var movedBeforeUnload: Bool { lock.withLock { prematureMovement } }
     var bootstrapAction: (@Sendable (RelocationLaunchd, URL) throws -> Void)?
     var mutations: [String] { lock.withLock { recorded } }
     func set(_ snapshot: LaunchdServiceSnapshot) { lock.withLock { snapshots[snapshot.serviceName] = snapshot } }
     func readStatus(for name: String) -> LaunchdServiceSnapshot {
-        lock.withLock { snapshots[name] ?? .init(serviceName: name, isLoaded: false) }
+        lock.withLock {
+            if waitingForUnload {
+                unloadReads += 1
+                if let originalDirectory, !FileManager.default.fileExists(atPath: originalDirectory.path) { prematureMovement = true }
+                if unloadMode == "unknown" { return .init(serviceName: name, isLoaded: false, querySucceeded: false) }
+                if unloadMode == "replacement" { return .init(serviceName: name, isLoaded: true, pid: 999, processStartedAt: Date()) }
+                if unloadReads >= 3 { waitingForUnload = false; snapshots[name] = .init(serviceName: name, isLoaded: false) }
+            }
+            return snapshots[name] ?? .init(serviceName: name, isLoaded: false)
+        }
     }
     func enable(serviceName: String) throws { lock.withLock { recorded.append("enable") } }
     func kickstart(serviceName: String, replacingRunningProcess: Bool) throws { lock.withLock { recorded.append("kickstart") } }
     func bootout(serviceName: String) throws {
         lock.withLock {
             recorded.append("bootout")
-            snapshots[serviceName] = .init(serviceName: serviceName, isLoaded: false)
+            if unloadMode != nil { waitingForUnload = true } else { snapshots[serviceName] = .init(serviceName: serviceName, isLoaded: false) }
         }
     }
     func bootstrap(plistURL: URL) throws {

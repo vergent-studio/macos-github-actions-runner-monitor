@@ -1,6 +1,6 @@
 # Runner Monitor for macOS
 
-**Runner Monitor** is a native macOS menu bar application (Swift 6 / SwiftUI) that monitors local self-hosted GitHub Actions runners (`~/actions-runners/runner-*`), displays real-time status and job execution activity, and provides dashboard recovery actions, bounded log inspection, and `launchd` LaunchAgent supervision setup.
+**Runner Monitor** is a native macOS menu bar application (Swift 6 / SwiftUI) that monitors local self-hosted GitHub Actions runners (`~/actions-runners/runner-*`), displays real-time status and job execution activity, and provides dashboard recovery actions, bounded log inspection, `launchd` LaunchAgent supervision, and native runner installation and management.
 
 Licensed under the [Apache License 2.0](LICENSE).
 
@@ -31,6 +31,8 @@ Licensed under the [Apache License 2.0](LICENSE).
 - **Native macOS Supervision Setup (`launchd`)**:
   - Inspects and configures official GitHub Actions runner LaunchAgents (`~/Library/LaunchAgents/actions.runner.*.plist`) with `RunAtLoad = true`, `KeepAlive = true`, and `ThrottleInterval = 30` so runners start automatically on login and recover from unexpected crashes.
   - Applies the configuration to the live service, preserves unrelated LaunchAgent settings and backups, and reports setup and recovery results per runner.
+- **Resizable Management Window**: **Manage Runners** opens a separate window with a runner sidebar and focused Configuration, Registration, Maintenance, and Activity tabs. **App Settings** contains discovery, monitoring/log preferences, login startup, notifications, and diagnostics.
+- **Runner Lifecycle Management**: Add runners to accessible organization or repository targets, edit names and work directories, update labels and groups, move registrations, relocate installations, and remove explicitly selected resources. Review changes before applying; disruptive changes can wait for an active job to finish while the app stays open.
 - **Local Monitoring & GitHub Management**:
   - Monitoring and job attribution use local metadata and diagnostics. Service mutations run through explicit dashboard and setup actions. Optional GitHub management uses GitHub CLI accounts and authenticated API requests to inspect registration targets, runners, labels, and groups.
 
@@ -70,7 +72,7 @@ RunnerMonitor/
     RunnerRow.swift             # Job context, live timer & recovery controls
     RunnerDetailView.swift      # Detailed metadata, service health & Finder links
     LogViewer.swift             # Searchable, filterable bounded log viewer
-    SettingsView.swift          # Root path, polling interval, notifications & setup UI
+    SettingsView.swift          # Discovery, monitoring, login, notification & diagnostics preferences
   Setup/
     ServiceSetupManager.swift   # Idempotent LaunchAgent supervision setup & rollback
   Resources/
@@ -124,13 +126,23 @@ xcodebuild \
 
 ## GitHub Accounts and Registration Inventory
 
-Open **Manage Runners** and use **GitHub accounts and registration** to refresh connected GitHub CLI accounts, choose an identity, and inspect an organization or repository target. Existing local registrations match by target and runner ID. The matching registration shows system and custom labels and its available runner group.
+Open **Manage Runners → Registration** and use **GitHub accounts and registration** to refresh connected GitHub CLI accounts, choose an identity, and inspect an organization or repository target. Existing local registrations match by target and runner ID. The matching registration shows system and custom labels and its available runner group.
 
-Install [GitHub CLI](https://cli.github.com/) if it is unavailable. **Connect account…** starts its browser/device sign-in flow and displays the one-time instructions. Complete sign-in in your browser, or choose **Cancel sign-in**. Each subsequent API request uses the selected identity without switching the global GitHub CLI account. Organization membership can be listed even when runner-management access is denied, so the target inventory reports permission failures separately.
+Install [GitHub CLI](https://cli.github.com/) if it is unavailable. **Connect account…** starts its browser/device sign-in flow and displays the one-time instructions. Complete sign-in in your browser, or choose **Cancel sign-in**. New connections are saved in macOS Keychain; temporary sign-in files are removed. Organization administration requests the `admin:org` scope explicitly. Existing GitHub CLI accounts must use secure credential storage. Each subsequent API request uses the selected identity without switching the global GitHub CLI account. Organization membership can be listed even when runner-management access is denied, so the target inventory reports permission failures separately.
 
-Use **Runner labels, group, and management account** for a selected local runner to load its current registration, edit custom labels, choose an available organization group, or select the account used to manage that runner. Review and apply the changes, then inspect the verified outcome. System labels are preserved, and these GitHub metadata updates allow the service to continue running. The chosen account is saved per local registration after verification. If part of an update fails, the result identifies completed steps and explains how to reload and retry.
+In **Configuration**, use **Runner labels, group, and management account** for a selected local runner to load its current registration, edit custom labels, choose an available organization group, or select the account used to manage that runner. Review and apply the changes, then inspect the verified outcome. System labels are preserved, and these GitHub metadata updates allow the service to continue running. The chosen account is saved per local registration after verification. If part of an update fails, the result identifies completed steps and explains how to reload and retry.
 
 Local discovery, status, diagnostics, and existing recovery controls remain available independently of management authentication.
+
+## Adding, Editing, Moving, and Removing Runners
+
+Choose **Add Runner…** in the management sidebar. Select a connected account and an organization or repository you can administer. Review the runner name, a new `runner-*` directory directly under the discovery root, work directory, custom labels, optional organization group, and service policy. The app downloads the target’s macOS runner package, verifies its checksum, registers the runner, and prepares its LaunchAgent. Running services require fresh listener readiness before success is reported.
+
+For an existing runner, use **Configuration** to edit its name or work directory and review supervision settings. Registration changes use the official runner configuration commands and may create a new GitHub runner ID. Existing work data is retained; changing its configured location does not copy old work files. **Registration** moves a runner between accessible organization and repository targets while preserving its name, custom labels, and work-directory setting.
+
+Use **Maintenance** to relocate the installation to another unused `runner-*` directory under the discovery root. Contained files move with it, and service paths are updated. Removal reviews the GitHub registration, local service, installation files, and work files separately. File deletion is opt-in. Keeping contained work while removing its installation requires a reviewed retention destination.
+
+Disruptive operations recheck activity and configuration before applying changes. A busy runner can defer its reviewed operation until idle. Pending changes run only while the app is open; quitting cancels pending work. **Activity** retains completed stages, failures, and recovery guidance even after a runner disappears from the sidebar. Partial failures retain enough information to inspect and retry the applicable operation; review the reported state before choosing a different plan.
 
 ---
 
@@ -140,7 +152,7 @@ Choose **Restart** on a runner row to start its loaded, stopped LaunchAgent or r
 
 Activity is checked again as each runner's turn arrives. Busy runners and runners whose activity cannot be established safely are skipped with a reason. A runner reserved by another service action is also skipped. **Refresh** updates the displayed status and logs.
 
-A recovered result requires a live replacement service and readiness from its fresh listener session. A job can begin immediately after readiness. Failures and bounded readiness timeouts include an explanation. If GitHub rejects the runner registration, reconfigure that runner with GitHub before retrying. If the LaunchAgent requires installation, enabling, or repair, use **Open Settings** to reach **Service Supervision Setup**.
+A recovered result requires a live replacement service and readiness from its fresh listener session. A job can begin immediately after readiness. Failures and bounded readiness timeouts include an explanation. If GitHub rejects the runner registration, reconfigure that runner with GitHub before retrying. If the LaunchAgent requires installation, enabling, or repair, use **Manage Runners → Maintenance** to reach **Service Supervision Setup**.
 
 Busy runner rows show the current repository and PR when their local listener and Worker job IDs match. The registration scope appears separately. Job names and elapsed time remain available when diagnostics omit repository or PR context.
 
@@ -150,7 +162,7 @@ Busy runner rows show the current repository and PR when their local listener an
 
 Runner Monitor relies on macOS `launchd` (via the official GitHub Actions runner LaunchAgent in `~/Library/LaunchAgents/`) as the supervisor for runner processes. Once configured, automatic recovery works while Runner Monitor is closed.
 
-A runner missing automatic supervision shows an **Open Settings** action. Under **Notifications**, **Notify when a runner service restarts** controls restart notifications. Enable automatic recovery through **Service Supervision Setup**.
+A runner missing automatic supervision links to management. Under **App Settings → Notifications**, **Notify when a runner service restarts** controls restart notifications. Enable automatic recovery through **Service Supervision Setup**.
 
 ### Installing and Supervising a Runner Service
 
@@ -161,7 +173,7 @@ For each registered runner directory (e.g. `~/actions-runners/runner-1`):
    cd ~/actions-runners/runner-1
    ./svc.sh install
    ```
-2. Open **Runner Monitor → Settings → Service Supervision Setup** and choose **Inspect Plan** to review the proposed changes.
+2. Open **Manage Runners → Maintenance → Service Supervision Setup**. The setup plan refreshes automatically; **Refresh Setup Plan** repeats the inspection with visible progress and a completion time.
 3. Choose **Configure & Start LaunchAgents…**, then confirm **Apply & Start Services**. Setup backs up existing files, applies `RunAtLoad = true`, `KeepAlive = true`, and `ThrottleInterval = 30`, and activates the configuration in launchd. It can recover services already loaded but stopped.
 4. Review the result for each runner. Reloads skip busy or indeterminate runners. Other targets continue after a skip or failure.
 

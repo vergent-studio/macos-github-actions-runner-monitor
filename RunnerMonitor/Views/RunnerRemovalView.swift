@@ -11,6 +11,8 @@ public struct RunnerRemovalView: View {
     @State private var retainedWork: URL?
     @State private var showReview = false
     @State private var submissionError: String?
+    @State private var reviewedWorkDirectory: URL?
+    @State private var isReviewing = false
 
     public init(appState: AppState, runner: Runner) {
         self.appState = appState
@@ -27,13 +29,23 @@ public struct RunnerRemovalView: View {
                 Text("File deletion requires confirmation. Retained work inside a deleted installation is moved to the reviewed retention directory.")
                     .font(.callout).foregroundStyle(.secondary)
                 Button("Review removal…", role: .destructive) {
-                    retainedWork = runner.directoryURL.deletingLastPathComponent()
-                        .appendingPathComponent(".runner-monitor-retained-work")
-                        .appendingPathComponent("\(runner.directoryName)-\(UUID().uuidString)")
-                    submissionError = nil
-                    showReview = true
+                    Task {
+                        isReviewing = true
+                        let directory = runner.directoryURL
+                        let configuredWork = runner.registration?.workFolder ?? "_work"
+                        let work = await Task.detached(priority: .userInitiated) {
+                            (configuredWork.hasPrefix("/") ? URL(fileURLWithPath: configuredWork) : directory.appendingPathComponent(configuredWork)).standardizedFileURL.resolvingSymlinksInPath()
+                        }.value
+                        reviewedWorkDirectory = work
+                        retainedWork = directory.deletingLastPathComponent()
+                            .appendingPathComponent(".runner-monitor-retained-work")
+                            .appendingPathComponent("\(runner.directoryName)-\(UUID().uuidString)")
+                        submissionError = nil
+                        isReviewing = false
+                        showReview = true
+                    }
                 }
-                .disabled(appState.serviceActionRunnerIDs.contains(runner.id))
+                .disabled(isReviewing || appState.serviceActionRunnerIDs.contains(runner.id))
                 if let submissionError { Text(submissionError).foregroundStyle(.orange) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -43,9 +55,10 @@ public struct RunnerRemovalView: View {
     }
 
     private var workDirectory: URL {
+        if let reviewedWorkDirectory { return reviewedWorkDirectory }
         let value = runner.registration?.workFolder ?? "_work"
         return (value.hasPrefix("/") ? URL(fileURLWithPath: value) : runner.directoryURL.appendingPathComponent(value))
-            .standardizedFileURL.resolvingSymlinksInPath()
+            .standardizedFileURL
     }
 
     private var workIsInsideInstallation: Bool {
@@ -93,7 +106,6 @@ public struct RunnerRemovalView: View {
                 .disabled(removeRegistration && runner.registration != nil && appState.github.selectedAccount == nil)
             }
         }
-        .padding(24)
-        .frame(width: 600)
+        .runnerManagementSheet(width: 600)
     }
 }

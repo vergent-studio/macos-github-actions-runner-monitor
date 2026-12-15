@@ -125,16 +125,46 @@ struct RunnerRemoval {
                 if let service, RunnerServiceLifecycle.loadedProgramDiffers(service, from: directory) {
                     throw RemovalError("The loaded LaunchAgent points to another installation. Inspect it before removal.")
                 }
+                let expectedPlist = config.isPlistPresent ? try Data(contentsOf: safePlist) : nil
+                let reference = directory.appendingPathComponent(".service")
+                let expectedReference = config.isServiceFilePresent ? try Data(contentsOf: reference) : nil
                 if service?.isLoaded == true {
                     guard let controller = context.launchdReader as? any LaunchdServiceControlling else {
                         throw RemovalError("LaunchAgent controls are unavailable.")
                     }
                     try controller.bootout(serviceName: config.serviceName)
                 }
-                let stopped = context.launchdReader.readStatus(for: config.serviceName)
-                guard stopped.querySucceeded, !stopped.isRunning, !stopped.isLoaded else {
-                    throw RemovalError("The service could not be verified as unloaded. File removal was stopped.")
+                let clock = ContinuousClock()
+                let deadline = clock.now.advanced(by: .seconds(3))
+                while true {
+                    try Task.checkCancellation()
+                    let stopped = context.launchdReader.readStatus(for: config.serviceName)
+                    guard stopped.querySucceeded else { throw RemovalError("Service state became unknown while waiting for unload. Resources were retained.") }
+                    if !stopped.isLoaded {
+                        guard !stopped.isRunning else { throw RemovalError("The service reported contradictory live state during unload.") }
+                        break
+                    }
+                    guard let service, service.isLoaded,
+                          stopped.runsCount == service.runsCount, stopped.plistPath == service.plistPath,
+                          stopped.programPath == service.programPath, stopped.workingDirectoryPath == service.workingDirectoryPath,
+                          (!stopped.isRunning && stopped.pid == nil || service.isRunning && stopped.pid == service.pid && stopped.processStartedAt == service.processStartedAt) else {
+                        throw RemovalError("The service changed while unloading. Inspect the replacement before retrying removal.")
+                    }
+                    let logs = context.logReader.readSnapshot(for: candidate)
+                    guard !logs.hasPendingJob, logs.currentJob == nil, !(logs.isManualSession && !logs.sessionExited) else { throw RemovalError("New job or manual activity appeared while unloading. Resources were retained.") }
+                    guard clock.now < deadline else { throw RemovalError("The service did not finish unloading within three seconds. Inspect it before retrying removal.") }
+                    try await Task.sleep(for: .milliseconds(100))
                 }
+                try verifyInstallation(directory, inode: originalInode, registration: candidate.registration)
+                guard let current = context.discovery.inspectCandidate(at: directory, canonicalRootURL: root), current.serviceConfig == candidate.serviceConfig,
+                      (expectedPlist == nil || (try? Data(contentsOf: safePlist)) == expectedPlist),
+                      (expectedReference == nil || (try? Data(contentsOf: reference)) == expectedReference) else {
+                    throw RemovalError("The service files changed during unload. Resources were retained.")
+                }
+                let currentLogs = context.logReader.readSnapshot(for: current)
+                guard !currentLogs.hasPendingJob, currentLogs.currentJob == nil, !(currentLogs.isManualSession && !currentLogs.sessionExited) else { throw RemovalError("Activity changed during unload. Resources were retained.") }
+                let stopped = context.launchdReader.readStatus(for: config.serviceName)
+                guard stopped.querySucceeded, !stopped.isLoaded, !stopped.isRunning else { throw RemovalError("Service state changed before file removal. Resources were retained.") }
                 let backup = context.backupRootURL.appendingPathComponent("Removal-\(UUID())")
                 try manager.createDirectory(at: backup, withIntermediateDirectories: true)
                 for source in [safePlist, directory.appendingPathComponent(".service")] where manager.fileExists(atPath: source.path) {

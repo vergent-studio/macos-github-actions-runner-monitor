@@ -14,6 +14,7 @@ public struct RunnerInstallationView: View {
     @State private var reviewed: RunnerInstallationRequest?
     @State private var operationID: UUID?
     @State private var validationMessage: String?
+    @State private var isReviewing = false
 
     public init(appState: AppState) { self.appState = appState }
 
@@ -52,7 +53,8 @@ public struct RunnerInstallationView: View {
                         }
                         Text("Use a new runner-* directory directly inside the discovery root. A work directory can be relative to the installation or a dedicated absolute path.")
                             .font(.callout).foregroundStyle(.secondary)
-                        Button("Review installation…") { review() }
+                        Button(isReviewing ? "Reviewing installation…" : "Review installation…") { Task { await review() } }
+                            .disabled(isReviewing)
                             .buttonStyle(.borderedProminent)
                     } else if let reviewed {
                         reviewDetails(reviewed)
@@ -75,7 +77,7 @@ public struct RunnerInstallationView: View {
                 .font(.caption).foregroundStyle(.secondary)
         }
         .padding(24)
-        .frame(minWidth: 680, idealWidth: 760, minHeight: 600, idealHeight: 760)
+        .frame(width: RunnerWindowSizing.preferredContentWidth(760), height: RunnerWindowSizing.preferredContentHeight)
         .onAppear {
             if installationPath.isEmpty {
                 installationPath = URL(fileURLWithPath: (appState.discoveryRootPath as NSString).expandingTildeInPath).appendingPathComponent("runner-new").path
@@ -130,7 +132,9 @@ public struct RunnerInstallationView: View {
         .textSelection(.enabled)
     }
 
-    private func review() {
+    private func review() async {
+        isReviewing = true
+        defer { isReviewing = false }
         guard let account = appState.github.selectedAccount, let target = appState.github.selectedTarget else {
             validationMessage = "Select a GitHub account and registration target first."
             return
@@ -138,7 +142,8 @@ public struct RunnerInstallationView: View {
         let configuration = RunnerRegistrationConfiguration(account: account, target: target, name: name.trimmingCharacters(in: .whitespacesAndNewlines), workDirectory: workDirectory, labels: labels.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }, groupName: target.scope == .organization && !group.isEmpty ? group : nil, includeDefaultLabels: includeDefaultLabels)
         let request = RunnerInstallationRequest(directoryURL: URL(fileURLWithPath: (installationPath as NSString).expandingTildeInPath), configuration: configuration, supervision: settings)
         do {
-            try RunnerInstallationOperation.validate(request, root: URL(fileURLWithPath: (appState.discoveryRootPath as NSString).expandingTildeInPath))
+            let root = URL(fileURLWithPath: (appState.discoveryRootPath as NSString).expandingTildeInPath)
+            try await Task.detached(priority: .userInitiated) { try RunnerInstallationOperation.validate(request, root: root) }.value
             validationMessage = nil
             reviewed = request
         } catch {

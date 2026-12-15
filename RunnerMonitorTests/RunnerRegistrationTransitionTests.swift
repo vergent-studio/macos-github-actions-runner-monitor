@@ -5,6 +5,23 @@ import Testing
 @Suite("Runner registration changes")
 struct RunnerRegistrationTransitionTests {
     @MainActor
+    @Test("A replacement registration with wrong labels is retained without service activation")
+    func rejectsWrongReplacementLabels() async throws {
+        let fixture = try RegistrationTransitionFixture()
+        defer { fixture.remove() }
+        await fixture.provider.useIncorrectNewLabels()
+        let app = try fixture.app()
+        await app.performRefresh()
+        let id = try #require(app.submitRegistrationChange(for: fixture.directory.path, request: fixture.request(name: "renamed-runner"), installer: fixture.installer))
+        let result = try await fixture.result(app, id)
+        #expect(!result.succeeded)
+        #expect(result.message.contains("custom labels"))
+        #expect(app.runners.first?.registration?.agentName == "renamed-runner")
+        #expect(fixture.launchd.mutations.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: fixture.directory.appendingPathComponent(".runner-monitor-registration-transition.json").path))
+    }
+
+    @MainActor
     @Test("An existing runner name and work directory are changed through official configuration")
     func changesNameAndWorkDirectory() async throws {
         let fixture = try RegistrationTransitionFixture()
@@ -359,11 +376,13 @@ actor RegistrationTransitionInstaller: RunnerInstalling {
 actor RegistrationTransitionGitHub: GitHubManaging {
     var registrations: [Int: (GitHubRunnerTarget, GitHubRemoteRunner)] = [41: (.init(scope: .organization, owner: "example-org"), .init(id: 41, name: "original-runner", status: "offline", busy: false, labels: [.init(id: 1, name: "dedicated", type: "custom")]))]
     var nextID = 50
+    var incorrectNewLabels = false
+    func useIncorrectNewLabels() { incorrectNewLabels = true }
     var runnerReadHook: (@Sendable () throws -> Void)?
     func setRunnerReadHook(_ hook: @escaping @Sendable () throws -> Void) { runnerReadHook = hook }
     func add(_ config: RunnerRegistrationConfiguration) -> RunnerRegistration {
         nextID += 1
-        registrations[nextID] = (config.target, .init(id: nextID, name: config.name, status: "offline", busy: false, labels: config.labels.enumerated().map { .init(id: $0.offset, name: $0.element, type: "custom") }))
+        registrations[nextID] = (config.target, .init(id: nextID, name: config.name, status: "offline", busy: false, labels: (incorrectNewLabels ? ["wrong-routing"] : config.labels).enumerated().map { .init(id: $0.offset, name: $0.element, type: "custom") }))
         return .init(agentId: nextID, agentName: config.name, gitHubUrl: config.target.registrationURL.absoluteString, workFolder: config.workDirectory)
     }
     func setBusy(_ busy: Bool) {

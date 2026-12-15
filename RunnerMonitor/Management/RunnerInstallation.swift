@@ -148,9 +148,7 @@ struct RunnerInstallationOperation {
                 steps.append("Registered the runner with GitHub")
             }
             stage = "Registration verification"
-            guard let remote = try await provider.runner(id: registration.agentId, target: config.target, account: config.account), remote.name == config.name else {
-                throw RunnerInstallationError.invalid("The new GitHub registration could not be verified. The local installation is retained for inspection and retry.")
-            }
+            try await RunnerRegistrationVerification.verify(registration, configuration: config, provider: provider, architecture: request.architecture)
             guard let registered = context.discovery.inspectCandidate(at: directory, canonicalRootURL: context.discoveryRootURL), registered.registration?.agentId == registration.agentId, registered.hasCredentials, registered.hasValidBinaries, registered.configurationErrors.isEmpty else {
                 throw RunnerInstallationError.invalid("The registration command left an incomplete installation. Inspect its diagnostics before retrying.")
             }
@@ -225,6 +223,35 @@ struct RunnerInstallationOperation {
         } else {
             let work = URL(fileURLWithPath: config.workDirectory).standardizedFileURL
             guard work.resolvingSymlinksInPath() == work, work.path != "/", work != canonicalRoot, work != directory else { throw RunnerInstallationError.invalid("Choose a dedicated work directory that does not replace the discovery root or installation.") }
+        }
+    }
+}
+
+/// Verify workflow routing before activating a new or resumed registration.
+enum RunnerRegistrationVerification {
+    static func verify(_ registration: RunnerRegistration, configuration: RunnerRegistrationConfiguration, provider: any GitHubManaging, architecture: String? = nil) async throws {
+        guard let remote = try await provider.runner(id: registration.agentId, target: configuration.target, account: configuration.account), remote.id == registration.agentId, remote.name == configuration.name else {
+            throw RunnerInstallationError.invalid("The configured GitHub registration could not be verified. Retained local files require inspection before retrying.")
+        }
+        let custom = Set(remote.labels.filter(\.isCustom).map { $0.name.lowercased() })
+        guard custom == Set(configuration.labels.map { $0.lowercased() }) else {
+            throw RunnerInstallationError.invalid("The GitHub registration has different custom labels from the reviewed settings. The registration is retained; inspect routing metadata and retry after correcting it.")
+        }
+        let defaults = Set(remote.labels.filter { !$0.isCustom }.map { $0.name.lowercased() })
+        if configuration.includeDefaultLabels {
+            let architectures = architecture.map { Set([$0.lowercased()]) } ?? Set(["arm64", "x64"])
+            guard defaults.contains("self-hosted"), defaults.contains("macos"), !defaults.isDisjoint(with: architectures) else {
+                throw RunnerInstallationError.invalid("The requested standard runner labels could not be verified. The registration is retained for inspection and retry.")
+            }
+        } else if !defaults.isEmpty {
+            throw RunnerInstallationError.invalid("Standard labels are present on the runner although their omission was requested. The registration is retained; inspect workflow routing before retrying.")
+        }
+        if let group = configuration.groupName {
+            let inventory = try await provider.inventory(for: configuration.target, account: configuration.account)
+            guard configuration.target.scope == .organization, inventory.groupMessage == nil,
+                  inventory.groups.contains(where: { $0.name == group && $0.runnerIDs.contains(registration.agentId) }) else {
+                throw RunnerInstallationError.invalid("Membership in the reviewed runner group could not be verified. The registration is retained; inspect group access and membership before retrying.")
+            }
         }
     }
 }

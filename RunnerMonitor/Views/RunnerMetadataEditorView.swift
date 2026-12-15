@@ -3,6 +3,7 @@ import SwiftUI
 public struct RunnerMetadataEditorView: View {
     @Bindable var appState: AppState
     let runner: Runner
+    @State private var draftRunner: Runner
     @State private var labels = ""
     @State private var groupID: Int?
     @State private var review: RunnerMetadataReview?
@@ -11,6 +12,7 @@ public struct RunnerMetadataEditorView: View {
     public init(appState: AppState, runner: Runner) {
         self.appState = appState
         self.runner = runner
+        _draftRunner = State(initialValue: runner)
     }
 
     private var snapshot: RunnerMetadataSnapshot? { appState.metadata.snapshots[runner.id] }
@@ -22,7 +24,7 @@ public struct RunnerMetadataEditorView: View {
     public var body: some View {
         GroupBox("Runner labels, group, and management account") {
             VStack(alignment: .leading, spacing: 12) {
-                Picker("Manage this runner with", selection: Binding(
+                Picker("Management account", selection: Binding(
                     get: { accountID },
                     set: { id in
                         guard let account = appState.github.accounts.first(where: { $0.id == id }) else { return }
@@ -44,8 +46,13 @@ public struct RunnerMetadataEditorView: View {
                         Text("Registration · \(snapshot.target.displayName) · ID \(snapshot.runner.id)").foregroundStyle(.secondary)
                         Text("System labels · \(snapshot.runner.labels.filter { !$0.isCustom }.map(\.name).joined(separator: ", "))")
                             .font(.callout).foregroundStyle(.secondary)
-                        TextField("Custom labels, separated by commas", text: $labels)
-                            .textFieldStyle(.roundedBorder)
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("Custom labels").font(.callout)
+                            TextField("Labels separated by commas", text: $labels)
+                                .labelsHidden().textFieldStyle(.roundedBorder)
+                            Text("Separate labels with commas. System labels are preserved.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                         if snapshot.target.scope == .organization && snapshot.groupMessage == nil {
                             Picker("Runner group", selection: $groupID) {
                                 Text("Keep existing group").tag(snapshot.groupID)
@@ -87,7 +94,14 @@ public struct RunnerMetadataEditorView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(10)
         }
-        .task(id: runner.id) { await load() }
+        .task(id: runner.id) {
+            if appState.github.accounts.isEmpty { await appState.github.refreshAccounts() }
+            let draft = appState.managementDrafts.load(MetadataDraft.self, for: runner)
+            await load(account: appState.github.accounts.first { $0.id == draft?.accountID })
+            guard !Task.isCancelled else { return }
+            if let draft { labels = draft.labels; groupID = draft.groupID }
+        }
+        .onDisappear { appState.managementDrafts.save(MetadataDraft(labels: labels, groupID: groupID, accountID: snapshot?.account.id), for: draftRunner) }
         .sheet(isPresented: Binding(get: { review != nil }, set: { if !$0 { review = nil } })) {
             if let review {
                 VStack(alignment: .leading, spacing: 14) {
@@ -102,7 +116,7 @@ public struct RunnerMetadataEditorView: View {
                     Text("GitHub access and current metadata are rechecked before applying. The result is verified before the selected management account is saved.")
                         .foregroundStyle(.secondary)
                     HStack {
-                        Button("Cancel") { self.review = nil }
+                        Button("Cancel") { self.review = nil }.keyboardShortcut(.cancelAction)
                         Spacer()
                         Button("Apply reviewed metadata") {
                             if appState.submitMetadataChange(for: runner.id, review: review) == nil {
@@ -112,8 +126,7 @@ public struct RunnerMetadataEditorView: View {
                         }.buttonStyle(.borderedProminent)
                     }
                 }
-                .padding(24)
-                .frame(width: 560)
+                .runnerManagementSheet(width: 560)
             }
         }
     }

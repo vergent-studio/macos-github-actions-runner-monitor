@@ -3,6 +3,7 @@ import SwiftUI
 public struct RunnerRegistrationMigrationView: View {
     @Bindable var appState: AppState
     let runner: Runner
+    @State private var draftRunner: Runner
     @State private var sourceAccountID = ""
     @State private var destinationGroupName = ""
     @State private var reviewing = false
@@ -15,6 +16,7 @@ public struct RunnerRegistrationMigrationView: View {
     public init(appState: AppState, runner: Runner) {
         self.appState = appState
         self.runner = runner
+        _draftRunner = State(initialValue: runner)
     }
 
     private var sourceAccount: GitHubAccount? {
@@ -69,9 +71,16 @@ public struct RunnerRegistrationMigrationView: View {
             .padding(10)
         }
         .task(id: runner.id) {
+            if let draft = appState.managementDrafts.load(MigrationDraft.self, for: runner) {
+                sourceAccountID = draft.sourceAccountID; destinationGroupName = draft.destinationGroupName
+                deferUntilIdle = draft.deferUntilIdle; review = draft.review; operationID = draft.operationID
+            }
             if sourceAccountID.isEmpty {
                 sourceAccountID = appState.metadata.preferredAccountID(for: runner) ?? appState.github.selectedAccount?.id ?? ""
             }
+        }
+        .onDisappear {
+            appState.managementDrafts.save(MigrationDraft(sourceAccountID: sourceAccountID, destinationGroupName: destinationGroupName, deferUntilIdle: deferUntilIdle, review: review, operationID: operationID), for: draftRunner)
         }
         .sheet(isPresented: $showReview) {
             if let review { reviewSheet(review) }
@@ -118,8 +127,7 @@ public struct RunnerRegistrationMigrationView: View {
                 .buttonStyle(.borderedProminent)
             }
         }
-        .padding(24)
-        .frame(width: 580)
+        .runnerManagementSheet(width: 580)
     }
     private func submit(_ request: RunnerRegistrationTransitionRequest) {
         operationID = appState.submitRegistrationMigration(for: runner.id, request: request, deferUntilIdle: deferUntilIdle)
