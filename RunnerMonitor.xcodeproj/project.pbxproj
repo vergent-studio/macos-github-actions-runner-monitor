@@ -36,6 +36,7 @@
 		A118B3000000000000000000 /* GitHubCLIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A218B3000000000000000000 /* GitHubCLIClient.swift */; };
 		A118B4000000000000000000 /* GitHubManagementView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A218B4000000000000000000 /* GitHubManagementView.swift */; };
 		A118B5000000000000000000 /* GitHubManagementTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A218B5000000000000000000 /* GitHubManagementTests.swift */; };
+		A118B5000000000000000001 /* GitHubSecurityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A218B5000000000000000001 /* GitHubSecurityTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -81,6 +82,7 @@
 		A218B3000000000000000000 /* GitHubCLIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHubCLIClient.swift; sourceTree = "<group>"; };
 		A218B4000000000000000000 /* GitHubManagementView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHubManagementView.swift; sourceTree = "<group>"; };
 		A218B5000000000000000000 /* GitHubManagementTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHubManagementTests.swift; sourceTree = "<group>"; };
+		A218B5000000000000000001 /* GitHubSecurityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHubSecurityTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -195,6 +197,7 @@
 		A50000090000000000000001 /* RunnerMonitorTests */ = {
 			isa = PBXGroup;
 			children = (
+				A218B5000000000000000001 /* GitHubSecurityTests.swift */,
 				B90200040000000000000001 /* RunnerManagementOperationTests.swift */,
 				A218B5000000000000000000 /* GitHubManagementTests.swift */,
 				A20000120000000000000001 /* RunnerMonitorTests.swift */,
@@ -334,6 +337,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A118B5000000000000000001 /* GitHubSecurityTests.swift in Sources */,
 				B90100040000000000000001 /* RunnerManagementOperationTests.swift in Sources */,
 				A118B5000000000000000000 /* GitHubManagementTests.swift in Sources */,
 				A10000120000000000000001 /* RunnerMonitorTests.swift in Sources */,

@@ -76,7 +76,7 @@ extension GitHubManagementTests {
         let provider = GitHubCLIClient(executableURL: URL(fileURLWithPath: "/test/gh"), runner: transport, environment: [
             "GH_TOKEN": "wrong-account", "GITHUB_TOKEN": "wrong-account", "GH_ENTERPRISE_TOKEN": "wrong-account",
             "GITHUB_ENTERPRISE_TOKEN": "wrong-account", "GH_HOST": "wrong-host", "GH_DEBUG": "api"
-        ])
+        ], credentialStore: EmptyFixtureCredentials())
         let app = AppState(autoStartLoop: false, githubProvider: provider)
         await app.github.refreshAccounts()
         #expect(app.github.accounts.map(\.login) == ["operator"])
@@ -92,7 +92,7 @@ extension GitHubManagementTests {
     @MainActor
     @Test("An account mismatch blocks target requests and leaves local observation usable")
     func mismatchedIdentity() async {
-        let provider = GitHubCLIClient(executableURL: URL(fileURLWithPath: "/test/gh"), runner: GitHubTransportFixture(mismatch: true), environment: [:])
+        let provider = GitHubCLIClient(executableURL: URL(fileURLWithPath: "/test/gh"), runner: GitHubTransportFixture(mismatch: true), environment: [:], credentialStore: EmptyFixtureCredentials())
         let app = AppState(autoStartLoop: false, githubProvider: provider)
         await app.github.refreshAccounts()
         #expect(app.github.targets.isEmpty)
@@ -104,7 +104,7 @@ extension GitHubManagementTests {
     @MainActor
     @Test("Denied inventory exposes a safe error and never becomes an empty success")
     func deniedInventory() async throws {
-        let provider = GitHubCLIClient(executableURL: URL(fileURLWithPath: "/test/gh"), runner: GitHubTransportFixture(denied: true), environment: [:])
+        let provider = GitHubCLIClient(executableURL: URL(fileURLWithPath: "/test/gh"), runner: GitHubTransportFixture(denied: true), environment: [:], credentialStore: EmptyFixtureCredentials())
         let app = AppState(autoStartLoop: false, githubProvider: provider)
         await app.github.refreshAccounts()
         let target = try #require(app.github.targets.first)
@@ -191,4 +191,10 @@ private actor GitHubTransportFixture: GitHubCommandRunning {
         }
     }
     private static let runnerPages = #"[{"runners":[{"id":41,"name":"remote-runner","status":"online","busy":false,"os":"osx","labels":[{"id":1,"name":"self-hosted","type":"read-only"}]}]},{"runners":[{"id":42,"name":"second-runner","status":"offline","busy":false,"os":"osx","labels":[]}]}]"#
+}
+
+private struct EmptyFixtureCredentials: GitHubCredentialStoring {
+    func accounts() throws -> [GitHubAccount] { [] }
+    func token(for account: GitHubAccount) throws -> String? { nil }
+    func store(_ token: String, for account: GitHubAccount) throws {}
 }
