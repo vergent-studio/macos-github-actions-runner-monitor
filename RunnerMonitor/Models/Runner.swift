@@ -100,7 +100,7 @@ public struct RunnerServiceConfig: Codable, Sendable, Equatable {
     }
 
     public var hasAutomaticSupervision: Bool {
-        isInstalled && runAtLoad && keepAlive && keepAliveIsConditional != true && throttleInterval == 30
+        isInstalled && keepAlive && keepAliveIsConditional != true && (throttleInterval.map { $0 > 0 } ?? false)
     }
 }
 

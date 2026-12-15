@@ -555,6 +555,10 @@ public final class AppState {
                     return (candidate, service, snapshot)
                 }.value
                 guard !Task.isCancelled else { return }
+                guard self.discoveryRootURL.standardizedFileURL.resolvingSymlinksInPath() == plan.discoveryRootURL else {
+                    self.finishManagement(plan.id, result: .init(outcome: .skipped, message: "The discovery root changed. Review this operation again."))
+                    return
+                }
                 let candidate = evidence.0
                 if plan.requiresExistingRunner {
                     guard let candidate, !candidate.escapedRootBoundary,

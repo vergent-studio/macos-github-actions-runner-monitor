@@ -161,6 +161,70 @@ struct RunnerManagementOperationTests {
     }
 
     @MainActor
+    @Test("A custom recovery throttle remains recognized by supervision inspection")
+    func customPolicyRemainsConfigured() async throws {
+        let fixture = try ManagementFixture()
+        defer { fixture.remove() }
+        let app = fixture.app()
+        await app.performRefresh()
+        let id = try #require(app.submitSupervisionChange(for: fixture.runner.path, settings: .init(runAtLoad: false, keepAlive: true, throttleInterval: 60, shouldBeRunning: false)))
+        await waitForOperation(app, id)
+        #expect(app.runners.first?.serviceConfig?.hasAutomaticSupervision == true)
+        await app.performSetupPlanRefresh()
+        #expect(app.setupPlanItems.first?.action == ServiceSetupActionKind.none)
+        #expect(app.setupPlanItems.first?.explanation.contains("60") == true)
+    }
+
+    @MainActor
+    @Test("A root change during eligibility inspection prevents an outdated operation")
+    func rootChangedDuringInspection() async throws {
+        let fixture = try ManagementFixture()
+        defer { fixture.remove() }
+        let app = fixture.app()
+        await app.performRefresh()
+        let runner = try #require(app.runners.first)
+        let gate = InspectionGate()
+        fixture.launchd.statusAction = { gate.inspect() }
+        let plan = RunnerManagementPlan(title: "Original root operation", runner: runner, discoveryRootURL: fixture.root)
+        let id = try #require(app.submitManagementOperation(plan) { _ in .init(outcome: .succeeded, message: "Wrong root executed") })
+        while !gate.entered { try await Task.sleep(for: .milliseconds(5)) }
+        app.discoveryRootPath = fixture.temp.appendingPathComponent("different-root").path
+        gate.release()
+        await waitForOperation(app, id)
+        guard case .completed(let result) = app.managementOperations[id]?.state else { Issue.record("Operation unfinished"); return }
+        #expect(result.outcome == .skipped)
+        #expect(result.message.contains("root changed"))
+    }
+
+    @MainActor
+    @Test("Starting a runner clears an on-disk disabled default while preserving the selected policy")
+    func startDisabledDefault() async throws {
+        let fixture = try ManagementFixture()
+        defer { fixture.remove() }
+        var policy = try #require(PropertyListSerialization.propertyList(from: Data(contentsOf: fixture.plist), options: [], format: nil) as? [String: Any])
+        policy["Disabled"] = true
+        try PropertyListSerialization.data(fromPropertyList: policy, format: .xml, options: 0).write(to: fixture.plist)
+        let runnerDirectory = fixture.runner
+        let serviceName = fixture.service
+        fixture.launchd.bootstrapAction = { controller, plist in
+            let saved = try PropertyListSerialization.propertyList(from: Data(contentsOf: plist), options: [], format: nil) as? [String: Any]
+            guard saved?["Disabled"] as? Bool == false else { throw CocoaError(.executableNotLoadable) }
+            let now = Date()
+            controller.set(.init(serviceName: serviceName, isLoaded: true, pid: 4321, processStartedAt: now))
+            let stamp = ISO8601DateFormatter().string(from: now).replacingOccurrences(of: "T", with: " ")
+            try "[\(stamp) INFO CommandLineParser] Adding Command: run\n[\(stamp) INFO Terminal] WRITE LINE: Listening for Jobs\n".write(to: runnerDirectory.appendingPathComponent("_diag/Runner_new.log"), atomically: true, encoding: .utf8)
+        }
+        let app = fixture.app()
+        await app.performRefresh()
+        let id = try #require(app.submitSupervisionChange(for: fixture.runner.path, settings: .init(runAtLoad: false, keepAlive: false, throttleInterval: 60, shouldBeRunning: true)))
+        await waitForOperation(app, id)
+        guard case .completed(let result) = app.managementOperations[id]?.state else { Issue.record("Operation unfinished"); return }
+        #expect(result.succeeded)
+        #expect(fixture.launchd.mutations == ["bootout", "enable", "bootstrap", "kickstart"])
+        #expect(app.runners.first?.serviceConfig?.throttleInterval == 60)
+    }
+
+    @MainActor
     private func waitForOperation(_ app: AppState, _ id: UUID) async {
         let deadline = ContinuousClock.now.advanced(by: .seconds(3))
         while app.managementOperations[id]?.state.isFinished != true, ContinuousClock.now < deadline {
@@ -174,10 +238,12 @@ private final class ManagementLaunchd: LaunchdServiceControlling, @unchecked Sen
     private var snapshots: [String: LaunchdServiceSnapshot] = [:]
     private var recorded: [String] = []
     var bootstrapAction: (@Sendable (ManagementLaunchd, URL) throws -> Void)?
+    var statusAction: (@Sendable () -> Void)?
     var mutations: [String] { lock.withLock { recorded } }
     func set(_ snapshot: LaunchdServiceSnapshot) { lock.withLock { snapshots[snapshot.serviceName] = snapshot } }
     func readStatus(for name: String) -> LaunchdServiceSnapshot {
-        lock.withLock { snapshots[name] ?? .init(serviceName: name, isLoaded: false) }
+        statusAction?()
+        return lock.withLock { snapshots[name] ?? .init(serviceName: name, isLoaded: false) }
     }
     func enable(serviceName: String) throws { lock.withLock { recorded.append("enable") } }
     func kickstart(serviceName: String, replacingRunningProcess: Bool) throws { lock.withLock { recorded.append("kickstart") } }
@@ -239,4 +305,16 @@ private struct ManagementFixture {
         return AppState(userDefaults: defaults, discovery: RunnerDiscovery(launchAgentsDirectoryURL: agents), launchdReader: launchd, autoStartLoop: false, serviceReadinessTimeout: .milliseconds(50), setupBackupRootURL: temp.appendingPathComponent("Backups"))
     }
     func remove() { try? FileManager.default.removeItem(at: temp); UserDefaults().removePersistentDomain(forName: temp.lastPathComponent) }
+}
+
+private final class InspectionGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private let semaphore = DispatchSemaphore(value: 0)
+    private var didEnter = false
+    var entered: Bool { lock.withLock { didEnter } }
+    func inspect() {
+        let wait = lock.withLock { if didEnter { return false }; didEnter = true; return true }
+        if wait { _ = semaphore.wait(timeout: .now() + 2) }
+    }
+    func release() { semaphore.signal() }
 }

@@ -23,7 +23,9 @@ struct RunnerSupervisionEditor {
             let disabled = try controller.isDisabled(serviceName: config.serviceName)
             let samePolicy = settings.runAtLoad == config.runAtLoad && settings.keepAlive == config.keepAlive &&
                 settings.throttleInterval == config.throttleInterval && config.keepAliveIsConditional != true
-            if samePolicy && settings.shouldBeRunning == service.isRunning && !disabled {
+            let existingPlist = try PropertyListSerialization.propertyList(from: Data(contentsOf: plist), options: [], format: nil) as? [String: Any]
+            let needsEnable = settings.shouldBeRunning && existingPlist?["Disabled"] as? Bool == true
+            if samePolicy && settings.shouldBeRunning == service.isRunning && !disabled && !needsEnable {
                 return .init(outcome: .succeeded, message: "No changes required.")
             }
             let attempt = context.lifecycle.captureAttempt(for: candidate, service: service)
@@ -48,6 +50,8 @@ struct RunnerSupervisionEditor {
             dictionary["RunAtLoad"] = settings.runAtLoad
             dictionary["KeepAlive"] = settings.keepAlive
             dictionary["ThrottleInterval"] = settings.throttleInterval
+            let disabledOnDisk = dictionary["Disabled"] as? Bool == true
+            if settings.shouldBeRunning { dictionary["Disabled"] = false }
             let updated = try PropertyListSerialization.data(fromPropertyList: dictionary, format: .xml, options: 0)
             await context.reportProgress("Applying the LaunchAgent policy…")
             // Recheck after backup I/O and immediately before interrupting the live service.
@@ -72,7 +76,7 @@ struct RunnerSupervisionEditor {
                 }
                 return .init(outcome: .succeeded, message: "Supervision settings saved. The service is stopped.", completedSteps: completed, recoveryInstructions: "To start it with these settings, enable Run the service after applying in this editor and apply again.")
             }
-            if disabled { try controller.enable(serviceName: config.serviceName) }
+            if disabled || disabledOnDisk { try controller.enable(serviceName: config.serviceName) }
             await context.reportProgress("Starting the service and checking a fresh listener…")
             let activation = try await context.lifecycle.activate(candidate: candidate, attempt: attempt) {
                 try controller.bootstrap(plistURL: plist)
@@ -84,7 +88,7 @@ struct RunnerSupervisionEditor {
                 completed.append("Verified a fresh, ready listener")
                 return .init(outcome: .succeeded, message: "Supervision settings saved. Listener is ready.", completedSteps: completed)
             }
-            return .init(outcome: .failed, message: activation.message, completedSteps: completed, recoveryInstructions: "The reviewed policy is saved. Inspect diagnostics and retry recovery from Service Supervision Setup.")
+            return .init(outcome: .failed, message: activation.message, completedSteps: completed, recoveryInstructions: "The reviewed policy is saved. Inspect diagnostics, then enable Run the service after applying in this editor and apply again to preserve these values.")
         } catch {
             if let original {
                 do {
