@@ -26,6 +26,7 @@
 		A10000110000000000000001 /* ServiceSetupManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000110000000000000001 /* ServiceSetupManager.swift */; };
 		A10000120000000000000001 /* RunnerMonitorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000120000000000000001 /* RunnerMonitorTests.swift */; };
 		A10000190000000000000001 /* RunnerServiceLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000190000000000000001 /* RunnerServiceLifecycle.swift */; };
+		A100001A0000000000000001 /* RunnerManagementView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200001A0000000000000001 /* RunnerManagementView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -61,6 +62,7 @@
 		A20000140000000000000001 /* Runner Monitor.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Runner Monitor.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000150000000000000001 /* RunnerMonitorTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RunnerMonitorTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000190000000000000001 /* RunnerServiceLifecycle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerServiceLifecycle.swift; sourceTree = "<group>"; };
+		A200001A0000000000000001 /* RunnerManagementView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerManagementView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -144,6 +146,7 @@
 				A200000E0000000000000001 /* RunnerDetailView.swift */,
 				A200000F0000000000000001 /* LogViewer.swift */,
 				A20000100000000000000001 /* SettingsView.swift */,
+				A200001A0000000000000001 /* RunnerManagementView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -288,6 +291,7 @@
 				A100000E0000000000000001 /* RunnerDetailView.swift in Sources */,
 				A100000F0000000000000001 /* LogViewer.swift in Sources */,
 				A10000100000000000000001 /* SettingsView.swift in Sources */,
+				A100001A0000000000000001 /* RunnerManagementView.swift in Sources */,
 				A10000110000000000000001 /* ServiceSetupManager.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

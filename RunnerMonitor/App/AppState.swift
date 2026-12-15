@@ -3,6 +3,18 @@ import AppKit
 import Observation
 import ServiceManagement
 
+public enum ManagementDestination: String, CaseIterable, Sendable {
+    case runners
+    case settings
+}
+
+public enum SetupPlanScanState: Sendable, Equatable {
+    case idle
+    case scanning
+    case completed
+    case failed(String)
+}
+
 /// Central observable state for the Runner Monitor application.
 @MainActor
 @Observable
@@ -17,6 +29,10 @@ public final class AppState {
     public var isRefreshing: Bool = false
     public var lastRefreshedAt: Date?
     public var lastRefreshDurationMs: Double?
+    public var managementDestination: ManagementDestination = .runners
+    public var selectedManagementRunnerID: String?
+    public private(set) var setupPlanScanState: SetupPlanScanState = .idle
+    public private(set) var lastSetupPlanRefreshAt: Date?
     public var setupPlanItems: [RunnerServiceSetupPlanItem] = []
     public private(set) var setupActionResults: [String: RunnerServiceSetupResult] = [:]
     public private(set) var isApplyingSupervisionSetup = false
@@ -52,6 +68,10 @@ public final class AppState {
     public var discoveryRootPath: String {
         didSet {
             userDefaults.set(discoveryRootPath, forKey: Keys.discoveryRootPath)
+            setupPlanGeneration += 1
+            setupPlanItems = []
+            setupPlanScanState = .idle
+            lastSetupPlanRefreshAt = nil
             triggerImmediateRefresh()
         }
     }
@@ -122,6 +142,8 @@ public final class AppState {
     private let statusResolver: RunnerStatusResolver
     private let notificationManager: NotificationManager
     private let setupManager: ServiceSetupManager
+    private let setupPlanLoader: (@Sendable (URL) async throws -> [RunnerServiceSetupPlanItem])?
+    private var setupPlanGeneration = 0
     private let setupBackupRootURL: URL
     private let serviceLifecycle: RunnerServiceLifecycle
     private var reservedServiceActions: [String: String] = [:]
@@ -149,9 +171,11 @@ public final class AppState {
         notificationManager: NotificationManager = .shared,
         autoStartLoop: Bool = true,
         serviceReadinessTimeout: Duration = .seconds(45),
+        setupPlanLoader: (@Sendable (URL) async throws -> [RunnerServiceSetupPlanItem])? = nil,
         setupBackupRootURL: URL = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/RunnerMonitor/Backups", isDirectory: true)
     ) {
+        self.setupPlanLoader = setupPlanLoader
         self.userDefaults = userDefaults
         self.discovery = discovery
         self.launchdReader = launchdReader
@@ -408,27 +432,63 @@ public final class AppState {
 
     // MARK: - Service Supervision Setup
 
+    public func showManagement(_ destination: ManagementDestination, runnerID: String? = nil) {
+        managementDestination = destination
+        if let runnerID { selectedManagementRunnerID = runnerID }
+        if selectedManagementRunnerID == nil { selectedManagementRunnerID = runners.first?.id }
+    }
+
     public func refreshSetupPlan() {
+        Task { await performSetupPlanRefresh() }
+    }
+
+    public func performSetupPlanRefresh() async {
+        guard !isApplyingSupervisionSetup else { return }
+        setupPlanGeneration += 1
+        let generation = setupPlanGeneration
         let rootURL = discoveryRootURL
-        Task {
-            let plan = await buildSetupPlan(in: rootURL)
-            if rootURL == discoveryRootURL && !isApplyingSupervisionSetup {
-                setupPlanItems = plan
+        let setup = setupManager
+        let loader = setupPlanLoader
+        setupPlanScanState = .scanning
+        do {
+            let plan: [RunnerServiceSetupPlanItem]
+            if let loader {
+                plan = try await loader(rootURL)
+            } else {
+                plan = try await Task.detached(priority: .userInitiated) {
+                    // Surface discovery access failures instead of presenting an empty scan.
+                    _ = try FileManager.default.contentsOfDirectory(at: rootURL, includingPropertiesForKeys: nil)
+                    return setup.buildSetupPlan(in: rootURL)
+                }.value
             }
+            guard generation == setupPlanGeneration, rootURL == discoveryRootURL,
+                  !isApplyingSupervisionSetup else { return }
+            setupPlanItems = plan
+            lastSetupPlanRefreshAt = Date()
+            setupPlanScanState = .completed
+        } catch {
+            guard generation == setupPlanGeneration, rootURL == discoveryRootURL,
+                  !isApplyingSupervisionSetup else { return }
+            setupPlanItems = []
+            setupPlanScanState = .failed("Could not inspect \(SecretRedactor.redact(rootURL.path)). Check the discovery directory in App Settings. \(SecretRedactor.redact(error.localizedDescription))")
         }
     }
 
     public func applyServiceSupervisionSetup(startServices: Bool = true) async {
         guard !isApplyingSupervisionSetup else { return }
         isApplyingSupervisionSetup = true
-        defer { isApplyingSupervisionSetup = false }
+        setupPlanGeneration += 1
+        let generation = setupPlanGeneration
+        setupPlanScanState = .idle
         let rootURL = discoveryRootURL
         let backupRoot = setupBackupRootURL
         let setup = setupManager
         let lifecycle = serviceLifecycle
         setupActionResults = [:]
         let plan = await buildSetupPlan(in: rootURL)
-        setupPlanItems = plan
+        if generation == setupPlanGeneration, rootURL == discoveryRootURL {
+            setupPlanItems = plan
+        }
 
         for item in plan {
             guard reserveServiceAction(for: item.id, serviceName: item.serviceName) else {
@@ -443,7 +503,8 @@ public final class AppState {
             }.value
         }
 
-        setupPlanItems = await buildSetupPlan(in: discoveryRootURL)
+        isApplyingSupervisionSetup = false
+        await performSetupPlanRefresh()
         await performRefresh()
     }
 
