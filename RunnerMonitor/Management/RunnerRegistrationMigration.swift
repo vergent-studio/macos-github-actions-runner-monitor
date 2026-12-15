@@ -34,7 +34,8 @@ extension AppState {
         return RunnerRegistrationTransitionRequest(
             sourceAccount: sourceAccount,
             destination: destination,
-            supervision: RunnerSupervisionSettings(runner: runner)
+            supervision: RunnerSupervisionSettings(runner: runner),
+            expectedSourceRegistration: local
         )
     }
 
@@ -45,8 +46,7 @@ extension AppState {
         deferUntilIdle: Bool = false,
         installer: any RunnerInstalling = RunnerInstaller()
     ) -> UUID? {
-        guard let runner = runners.first(where: { $0.id == runnerID }),
-              GitHubRunnerTarget.fromRegistrationURL(runner.registration?.gitHubUrl)?.id != request.destination.target.id else { return nil }
+        guard let runner = runners.first(where: { $0.id == runnerID }) else { return nil }
         let root = URL(fileURLWithPath: (discoveryRootPath as NSString).expandingTildeInPath)
         let plan = RunnerManagementPlan(title: "Move runner registration to \(request.destination.target.displayName)", runner: runner, discoveryRootURL: root)
         let provider = github.provider
