@@ -68,6 +68,8 @@ private actor MetadataGitHubFixture: GitHubManaging {
     private var denied = false
     private var supportGroups = true
     private var delayLabels = false
+    private var inventoryHook: (@Sendable () throws -> Void)?
+    func changeDuringInventory(_ hook: @escaping @Sendable () throws -> Void) { inventoryHook = hook }
     private var lastWriteAccount: String?
     static let secondAccount = GitHubAccount(host: "github.com", login: "second-operator")
     func configure(failGroupOnce: Bool = false, denied: Bool = false, supportGroups: Bool = true) {
@@ -83,6 +85,7 @@ private actor MetadataGitHubFixture: GitHubManaging {
     func connectAccount(host: String, progress: @escaping @Sendable (String) -> Void) async throws -> [GitHubAccount] { [Self.account] }
     func targets(for account: GitHubAccount) async throws -> [GitHubRunnerTarget] { [.init(scope: .organization, owner: "example-org")] }
     func inventory(for target: GitHubRunnerTarget, account: GitHubAccount) async throws -> GitHubRunnerInventory {
+        if let inventoryHook { self.inventoryHook = nil; try inventoryHook() }
         if denied { throw GitHubManagementError.permission("Runner write permission was revoked.") }
         return .init(runners: [.init(id: 71, name: "local-runner", status: "online", busy: true, labels: labels)], groups: supportGroups ? [.init(id: 1, name: "Default", runnerIDs: groupID == 1 ? [71] : []), .init(id: 2, name: "Build", runnerIDs: groupID == 2 ? [71] : [])] : [], groupMessage: supportGroups ? nil : "Runner groups unavailable")
     }
@@ -225,6 +228,51 @@ extension RunnerMetadataTests {
         await fixture.wait(app, operation)
         #expect(await provider.lastWriteIdentity() == MetadataGitHubFixture.account.id)
         #expect(app.github.selectedAccount?.id == MetadataGitHubFixture.secondAccount.id)
+        #expect(app.metadata.preferredAccountID(for: runner) == MetadataGitHubFixture.account.id)
+    }
+}
+
+@MainActor
+extension RunnerMetadataTests {
+    @Test("A local registration replaced during a remote lookup cannot receive metadata writes")
+    func localReplacementDuringLookup() async throws {
+        let fixture = try MetadataFixture()
+        defer { fixture.clean() }
+        let provider = MetadataGitHubFixture()
+        let app = fixture.app(provider: provider)
+        await app.performRefresh()
+        let runner = try #require(app.runners.first)
+        await app.loadRunnerMetadata(for: runner.id, account: MetadataGitHubFixture.account)
+        let snapshot = try #require(app.metadata.snapshots[runner.id])
+        let registrationURL = runner.directoryURL.appendingPathComponent(".runner")
+        await provider.changeDuringInventory {
+            try JSONSerialization.data(withJSONObject: ["agentId": 99, "agentName": "replacement", "gitHubUrl": "https://github.com/example-org"]).write(to: registrationURL)
+        }
+        let id = try #require(app.submitMetadataChange(for: runner.id, review: .init(snapshot: snapshot, customLabels: ["changed"], groupID: snapshot.groupID)))
+        await fixture.wait(app, id)
+        guard case .completed(let result) = app.managementOperations[id]?.state else { Issue.record("No result"); return }
+        #expect(!result.succeeded)
+        let counts = await provider.writeCounts()
+        #expect(counts.0 == 0)
+        #expect(counts.1 == 0)
+    }
+
+    @Test("An older metadata save preserves a newer account editor selection")
+    func savePreservesNewerEditor() async throws {
+        let fixture = try MetadataFixture()
+        defer { fixture.clean() }
+        let provider = MetadataGitHubFixture()
+        let app = fixture.app(provider: provider)
+        await app.performRefresh()
+        let runner = try #require(app.runners.first)
+        await app.loadRunnerMetadata(for: runner.id, account: MetadataGitHubFixture.account)
+        let snapshot = try #require(app.metadata.snapshots[runner.id])
+        await provider.delayLabelWrites()
+        let id = try #require(app.submitMetadataChange(for: runner.id, review: .init(snapshot: snapshot, customLabels: ["new"], groupID: snapshot.groupID)))
+        try await Task.sleep(for: .milliseconds(30))
+        await app.loadRunnerMetadata(for: runner.id, account: MetadataGitHubFixture.secondAccount)
+        await fixture.wait(app, id)
+        #expect(app.metadata.snapshots[runner.id]?.account == MetadataGitHubFixture.secondAccount)
         #expect(app.metadata.preferredAccountID(for: runner) == MetadataGitHubFixture.account.id)
     }
 }

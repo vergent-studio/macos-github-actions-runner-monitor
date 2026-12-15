@@ -53,10 +53,13 @@ public final class RunnerMetadataState {
         loadStates[runnerID] = error.map { .failed(SecretRedactor.redact($0)) } ?? .loaded
     }
 
-    func record(_ snapshot: RunnerMetadataSnapshot, localRunner: Runner) {
+    func generation(for runnerID: String) -> Int { generations[runnerID] ?? 0 }
+
+    func record(_ snapshot: RunnerMetadataSnapshot, localRunner: Runner, generation: Int) {
         var values = (defaults.dictionary(forKey: preferenceKey) as? [String: String]) ?? [:]
         values[preferenceID(for: localRunner)] = snapshot.account.id
         defaults.set(values, forKey: preferenceKey)
+        guard generations[localRunner.id] == generation else { return }
         snapshots[localRunner.id] = snapshot
         loadStates[localRunner.id] = .loaded
     }
@@ -105,14 +108,15 @@ extension AppState {
         let plan = RunnerManagementPlan(title: "Update runner labels, group, and management account", runner: runner, discoveryRootURL: root, requiresIdle: false)
         let provider = github.provider
         let metadata = self.metadata
+        let generation = metadata.generation(for: runnerID)
         return submitManagementOperation(plan) { context in
-            await RunnerMetadataEditor.apply(review, provider: provider, localRunner: runner, state: metadata, context: context)
+            await RunnerMetadataEditor.apply(review, provider: provider, localRunner: runner, state: metadata, generation: generation, context: context)
         }
     }
 }
 
 private enum RunnerMetadataEditor {
-    static func apply(_ review: RunnerMetadataReview, provider: any GitHubManaging, localRunner: Runner, state: RunnerMetadataState, context: RunnerManagementContext) async -> RunnerManagementResult {
+    static func apply(_ review: RunnerMetadataReview, provider: any GitHubManaging, localRunner: Runner, state: RunnerMetadataState, generation: Int, context: RunnerManagementContext) async -> RunnerManagementResult {
         let before = review.snapshot
         var completed: [String] = []
         do {
@@ -141,11 +145,13 @@ private enum RunnerMetadataEditor {
             }
             if labelsChanged && normalized(currentLabels) != normalized(review.customLabels) {
                 await context.reportProgress("Updating custom labels…")
+                try validateLocalRunner(localRunner, context: context)
                 _ = try await provider.setCustomLabels(review.customLabels, runnerID: current.id, target: before.target, account: before.account)
                 completed.append("Custom labels updated.")
             }
             if groupChanged, let groupID = review.groupID, currentGroup != groupID {
                 await context.reportProgress("Updating runner group…")
+                try validateLocalRunner(localRunner, context: context)
                 try await provider.moveRunner(current.id, toGroupID: groupID, target: before.target, account: before.account)
                 completed.append("Runner group updated.")
             }
@@ -159,7 +165,8 @@ private enum RunnerMetadataEditor {
             }
             let accountChanged = before.savedAccountID != nil && before.savedAccountID != before.account.id
             let snapshot = RunnerMetadataSnapshot(runnerID: before.runnerID, account: before.account, target: before.target, runner: remote, groups: verified.groups, groupMessage: verified.groupMessage, savedAccountID: before.account.id)
-            await state.record(snapshot, localRunner: localRunner)
+            try validateLocalRunner(localRunner, context: context)
+            await state.record(snapshot, localRunner: localRunner, generation: generation)
             if accountChanged { completed.append("Management account saved.") }
             completed.append("Remote runner metadata verified.")
             let message = labelsChanged || groupChanged || accountChanged ? "Runner metadata updated." : "No changes required. Management account verified."
@@ -167,6 +174,14 @@ private enum RunnerMetadataEditor {
         } catch {
             return .init(outcome: .failed, message: error.localizedDescription, completedSteps: completed,
                          recoveryInstructions: "Reload metadata to inspect completed updates. Retry the remaining reviewed changes with an account that has runner-management access.")
+        }
+    }
+
+    private static func validateLocalRunner(_ runner: Runner, context: RunnerManagementContext) throws {
+        guard let current = context.discovery.inspectCandidate(at: runner.directoryURL, canonicalRootURL: context.discoveryRootURL),
+              !current.escapedRootBoundary, current.registration == runner.registration,
+              current.serviceConfig == runner.serviceConfig else {
+            throw GitHubManagementError.unavailable("The local runner changed during this operation. Refresh and review its metadata again.")
         }
     }
 
