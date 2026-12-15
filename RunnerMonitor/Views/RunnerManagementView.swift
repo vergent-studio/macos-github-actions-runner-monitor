@@ -80,6 +80,8 @@ public struct RunnerManagementView: View {
                                 RunnerMetadataEditorView(appState: appState, runner: runner).id("metadata-\(runner.id)")
                                 RunnerRelocationView(appState: appState, runner: runner)
                                     .id("relocation-" + runner.id)
+                                RunnerRemovalView(appState: appState, runner: runner)
+                                    .id("removal-" + runner.id)
                                 RunnerSupervisionEditorView(appState: appState, runner: runner)
                                     .id(runner.id)
                                 RunnerRow(
