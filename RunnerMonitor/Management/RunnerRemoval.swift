@@ -144,10 +144,7 @@ struct RunnerRemoval {
                         guard !stopped.isRunning else { throw RemovalError("The service reported contradictory live state during unload.") }
                         break
                     }
-                    guard let service, service.isLoaded,
-                          stopped.runsCount == service.runsCount, stopped.plistPath == service.plistPath,
-                          stopped.programPath == service.programPath, stopped.workingDirectoryPath == service.workingDirectoryPath,
-                          (!stopped.isRunning && stopped.pid == nil || service.isRunning && stopped.pid == service.pid && stopped.processStartedAt == service.processStartedAt) else {
+                    guard let service, RunnerServiceLifecycle.matchesOriginalProcessWhileUnloading(stopped, observed: service) else {
                         throw RemovalError("The service changed while unloading. Inspect the replacement before retrying removal.")
                     }
                     let logs = context.logReader.readSnapshot(for: candidate)

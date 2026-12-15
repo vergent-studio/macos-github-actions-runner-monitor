@@ -229,10 +229,7 @@ struct RunnerRelocation {
                 guard !current.isRunning else { throw error("The service reported contradictory live state during unload.") }
                 return
             }
-            guard current.serviceName == observed.serviceName, current.runsCount == observed.runsCount,
-                  current.plistPath == observed.plistPath, current.programPath == observed.programPath,
-                  current.workingDirectoryPath == observed.workingDirectoryPath,
-                  (!current.isRunning && current.pid == nil || observed.isRunning && current.pid == observed.pid && current.processStartedAt == observed.processStartedAt) else {
+            guard RunnerServiceLifecycle.matchesOriginalProcessWhileUnloading(current, observed: observed) else {
                 throw error("The service changed while unloading. Inspect the replacement before retrying relocation.")
             }
             let logs = context.logReader.readSnapshot(for: candidate)

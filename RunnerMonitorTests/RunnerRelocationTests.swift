@@ -5,19 +5,30 @@ import Testing
 @Suite("Runner relocation")
 struct RunnerRelocationTests {
     @MainActor
-    @Test("Relocation waits for verified unload before moving files", arguments: ["delayed", "unknown", "replacement"])
+    @Test("Relocation waits for verified unload before moving files", arguments: ["delayed", "unknown", "replacement", "missing-pid-running", "missing-start"])
     func verifiesUnloadBeforeMovement(mode: String) async throws {
         let fixture = try RelocationFixture()
         defer { fixture.remove() }
+        if mode == "missing-start" { try fixture.writeSession(busy: false) }
         fixture.launchd.unloadMode = mode
         fixture.launchd.originalDirectory = fixture.runner
+        if mode == "missing-start" {
+            fixture.launchd.bootstrapAction = { controller, plist in
+                let policy = try PropertyListSerialization.propertyList(from: Data(contentsOf: plist), options: [], format: nil) as! [String: Any]
+                let directory = URL(fileURLWithPath: policy["WorkingDirectory"] as! String)
+                let now = Date()
+                let stamp = ISO8601DateFormatter().string(from: now).replacingOccurrences(of: "T", with: " ")
+                try "[\(stamp) INFO CommandLineParser] Adding Command: run\n[\(stamp) INFO Terminal] WRITE LINE: Listening for Jobs\n".write(to: directory.appendingPathComponent("_diag/Runner_relocated.log"), atomically: true, encoding: .utf8)
+                controller.set(.init(serviceName: fixture.service, isLoaded: true, pid: 8888, processStartedAt: now))
+            }
+        }
         let app = fixture.app()
         await app.performRefresh()
         let destination = fixture.root.appendingPathComponent("runner-moved")
         let id = try #require(app.submitRunnerRelocation(for: fixture.runner.path, destinationURL: destination))
         await waitForOperation(app, id)
         guard case .completed(let result) = app.managementOperations[id]?.state else { Issue.record("Operation unfinished"); return }
-        if mode == "delayed" {
+        if mode == "delayed" || mode == "missing-start" {
             #expect(result.succeeded)
             #expect(fixture.launchd.unloadReadCount >= 3)
             #expect(!fixture.launchd.movedBeforeUnload)
@@ -26,6 +37,7 @@ struct RunnerRelocationTests {
             #expect(FileManager.default.fileExists(atPath: fixture.runner.path))
             #expect(!FileManager.default.fileExists(atPath: destination.path))
             #expect(!fixture.launchd.mutations.contains("bootstrap"))
+            if mode == "missing-pid-running" { #expect(result.message.contains("changed while unloading")) }
         }
     }
 
@@ -326,7 +338,11 @@ private final class RelocationLaunchd: LaunchdServiceControlling, @unchecked Sen
                 unloadReads += 1
                 if let originalDirectory, !FileManager.default.fileExists(atPath: originalDirectory.path) { prematureMovement = true }
                 if unloadMode == "unknown" { return .init(serviceName: name, isLoaded: false, querySucceeded: false) }
+                if unloadMode == "missing-pid-running" { return .init(serviceName: name, isLoaded: true, stateDescription: "running") }
                 if unloadMode == "replacement" { return .init(serviceName: name, isLoaded: true, pid: 999, processStartedAt: Date()) }
+                if unloadMode == "missing-start", unloadReads < 3, let old = snapshots[name] {
+                    return .init(serviceName: name, isLoaded: true, pid: old.pid, runsCount: old.runsCount, stateDescription: "active", processStartedAt: nil, plistPath: old.plistPath, programPath: old.programPath, workingDirectoryPath: old.workingDirectoryPath)
+                }
                 if unloadReads >= 3 { waitingForUnload = false; snapshots[name] = .init(serviceName: name, isLoaded: false) }
             }
             return snapshots[name] ?? .init(serviceName: name, isLoaded: false)

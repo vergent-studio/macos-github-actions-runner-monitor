@@ -102,16 +102,20 @@ struct RunnerRegistrationTransitionTests {
     }
 
     @MainActor
-    @Test("Registration waits for asynchronous bootout and refuses unknown or replacement state", arguments: ["stopping", "unknown", "replacement"])
+    @Test("Registration waits for asynchronous bootout and refuses unknown or replacement state", arguments: ["stopping", "unknown", "replacement", "missing-start"])
     func waitsForVerifiedServiceAbsence(_ mode: String) async throws {
         let fixture = try RegistrationTransitionFixture()
         defer { fixture.remove() }
         fixture.launchd.simulateUnload(mode: mode)
+        if mode == "missing-start" {
+            let stamp = ISO8601DateFormatter().string(from: fixture.launchd.exitStart).replacingOccurrences(of: "T", with: " ")
+            try "[\(stamp) INFO CommandLineParser] Adding Command: run\n[\(stamp) INFO Terminal] WRITE LINE: Listening for Jobs\n".write(to: fixture.directory.appendingPathComponent("_diag/Runner_exiting.log"), atomically: true, encoding: .utf8)
+        }
         let app = try fixture.app()
         await app.performRefresh()
         let id = try #require(app.submitRegistrationChange(for: fixture.directory.path, request: fixture.request(name: "renamed-after-unload"), installer: fixture.installer))
         let result = try await fixture.result(app, id)
-        if mode == "stopping" {
+        if mode == "stopping" || mode == "missing-start" {
             #expect(result.succeeded)
             #expect(await fixture.installer.calls == ["remove", "configure"])
             #expect(fixture.launchd.unloadQueries >= 3)
@@ -408,6 +412,7 @@ actor RegistrationTransitionGitHub: GitHubManaging {
 final class RegistrationTransitionLaunchd: LaunchdServiceControlling, @unchecked Sendable {
     private let lock = NSLock()
     private var operations: [String] = []
+    let exitStart = Date().addingTimeInterval(-30)
     private var unloadMode: String?
     private var didBootout = false
     private var queryCount = 0
@@ -417,8 +422,9 @@ final class RegistrationTransitionLaunchd: LaunchdServiceControlling, @unchecked
     func readStatus(for serviceName: String) -> LaunchdServiceSnapshot {
         lock.withLock {
             guard let unloadMode, serviceName.hasSuffix("original-runner") else { return .init(serviceName: serviceName, isLoaded: false) }
-            guard didBootout else { return .init(serviceName: serviceName, isLoaded: true) }
+            guard didBootout else { return .init(serviceName: serviceName, isLoaded: true, pid: unloadMode == "missing-start" ? 1234 : nil, processStartedAt: unloadMode == "missing-start" ? exitStart : nil) }
             queryCount += 1
+            if unloadMode == "missing-start", queryCount <= 2 { return .init(serviceName: serviceName, isLoaded: true, pid: 1234, processStartedAt: nil) }
             if unloadMode == "unknown" { return .init(serviceName: serviceName, isLoaded: false, querySucceeded: false, errorMessage: "Inspection unavailable") }
             if unloadMode == "replacement" { return .init(serviceName: serviceName, isLoaded: true, pid: 999, processStartedAt: Date()) }
             return .init(serviceName: serviceName, isLoaded: queryCount <= 2, stateDescription: queryCount <= 2 ? "stopping" : nil)

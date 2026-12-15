@@ -253,10 +253,7 @@ struct RunnerRegistrationTransition {
             }
             // The original process may still be exiting. A replacement process or
             // changed service configuration is never treated as successful bootout.
-            guard service.isLoaded, stopped.serviceName == service.serviceName,
-                  stopped.runsCount == service.runsCount, stopped.plistPath == service.plistPath,
-                  stopped.programPath == service.programPath, stopped.workingDirectoryPath == service.workingDirectoryPath,
-                  (!stopped.isRunning && stopped.pid == nil || service.isRunning && stopped.pid == service.pid && stopped.processStartedAt == service.processStartedAt) else {
+            guard RunnerServiceLifecycle.matchesOriginalProcessWhileUnloading(stopped, observed: service) else {
                 throw RunnerInstallationError.invalid("The source service changed while waiting for unload. Inspect the replacement before retrying.")
             }
             let currentLogs = context.logReader.readSnapshot(for: candidate)
