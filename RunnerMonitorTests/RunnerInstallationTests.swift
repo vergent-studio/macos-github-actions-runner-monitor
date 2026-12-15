@@ -106,6 +106,31 @@ struct RunnerInstallationTests {
     }
 
     @MainActor
+    @Test("A new installation refuses another runner's installation or work data", arguments: ["installation", "nested-installation", "work", "nested-work"])
+    func refusesSharedWork(choice: String) async throws {
+        let fixture = try InstallationFixture()
+        defer { fixture.remove() }
+        let other = fixture.root.appendingPathComponent("runner-existing")
+        let shared = fixture.root.appendingPathComponent("dedicated-work")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        try JSONEncoder().encode(RunnerRegistration(agentId: 902, agentName: "existing", gitHubUrl: "https://github.com/example-org", workFolder: shared.path)).write(to: other.appendingPathComponent(".runner"))
+        let work = switch choice {
+        case "installation": other
+        case "nested-installation": other.appendingPathComponent("new-subdirectory")
+        case "work": shared
+        default: shared.appendingPathComponent("new-subdirectory")
+        }
+        let original = fixture.request()
+        let configuration = RunnerRegistrationConfiguration(account: original.configuration.account, target: original.configuration.target, name: original.configuration.name, workDirectory: work.path, labels: original.configuration.labels, includeDefaultLabels: false)
+        let app = try fixture.app(github: InstallationGitHubFixture())
+        let installer = InstallationAdapterFixture()
+        let id = try #require(app.submitRunnerInstallation(.init(directoryURL: fixture.runner, configuration: configuration, supervision: original.supervision), installer: installer))
+        #expect(try await fixture.result(app, id).succeeded == false)
+        #expect(await installer.configureCount == 0)
+        #expect(!FileManager.default.fileExists(atPath: fixture.runner.path))
+    }
+
+    @MainActor
     @Test("The production installer rejects a corrupt download before extraction")
     func verifiesDownloadedChecksum() async throws {
         let fixture = try InstallationFixture()

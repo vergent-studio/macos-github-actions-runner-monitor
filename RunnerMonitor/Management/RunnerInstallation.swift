@@ -95,6 +95,7 @@ struct RunnerInstallationOperation {
             } else if (try? fm.attributesOfItem(atPath: directory.path)) != nil {
                 throw RunnerInstallationError.invalid("The installation destination already exists. Choose a new directory or resume its original installation plan.")
             }
+            try validateWorkDirectory(request, context: context, requiresEmpty: receipt == nil)
             stage = "GitHub access"
             await context.reportProgress("Validating the selected GitHub account and target…")
             let inventory = try await provider.inventory(for: config.target, account: config.account)
@@ -135,6 +136,7 @@ struct RunnerInstallationOperation {
                 guard token.expiresAt > Date() else { throw RunnerInstallationError.invalid("GitHub returned an expired registration credential. Refresh account access and retry.") }
                 receipt?.configurationStarted = true
                 try receipt?.save(at: directory)
+                try validateWorkDirectory(request, context: context, requiresEmpty: true)
                 registration = try await installer.configure(at: directory, configuration: config, token: token, progress: context.reportProgress)
                 receipt?.registrationID = registration.agentId
                 try receipt?.save(at: directory)
@@ -176,6 +178,31 @@ struct RunnerInstallationOperation {
             return .init(outcome: activation.outcome, message: activation.succeeded ? "Runner installed. \(activation.message)" : activation.message, completedSteps: steps, recoveryInstructions: activation.succeeded ? activation.recoveryInstructions : "The runner registration and installation are retained. Retry the same reviewed settings to resume service configuration. \(activation.recoveryInstructions ?? "")")
         } catch {
             return .init(outcome: .failed, message: "\(stage) failed. \(error.localizedDescription)", completedSteps: steps, recoveryInstructions: "Retained files at \(request.directoryURL.path). Retry the same account, target, name, and directory to resume. If a remote registration exists without matching local configuration, inspect it before cleanup or a new registration.")
+        }
+    }
+
+    static func validateWorkDirectory(_ request: RunnerInstallationRequest, context: RunnerManagementContext, requiresEmpty: Bool) throws {
+        let directory = request.directoryURL.standardizedFileURL.resolvingSymlinksInPath()
+        let configured = request.configuration.workDirectory
+        let work = (configured.hasPrefix("/") ? URL(fileURLWithPath: configured) : directory.appendingPathComponent(configured)).standardizedFileURL
+        guard work.resolvingSymlinksInPath() == work, work != directory, !directory.path.hasPrefix(work.path + "/") else {
+            throw RunnerInstallationError.invalid("Choose a dedicated work directory that does not contain the installation or pass through symbolic links.")
+        }
+        for other in context.discovery.discoverRunners(in: context.discoveryRootURL) {
+            let otherDirectory = other.directoryURL.standardizedFileURL.resolvingSymlinksInPath()
+            guard otherDirectory != directory else { continue }
+            let configuredWork = other.registration?.workFolder ?? "_work"
+            let otherWork = (configuredWork.hasPrefix("/") ? URL(fileURLWithPath: configuredWork) : otherDirectory.appendingPathComponent(configuredWork)).standardizedFileURL.resolvingSymlinksInPath()
+            for resource in [otherDirectory, otherWork] {
+                guard work != resource, !work.path.hasPrefix(resource.path + "/"), !resource.path.hasPrefix(work.path + "/") else {
+                    throw RunnerInstallationError.invalid("The selected work directory overlaps another runner's installation or work files.")
+                }
+            }
+        }
+        if requiresEmpty, FileManager.default.fileExists(atPath: work.path) {
+            guard try FileManager.default.contentsOfDirectory(atPath: work.path).isEmpty else {
+                throw RunnerInstallationError.invalid("Choose an empty work directory. Existing work files are retained.")
+            }
         }
     }
 
