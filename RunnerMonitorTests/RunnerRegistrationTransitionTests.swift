@@ -117,6 +117,134 @@ struct RunnerRegistrationTransitionTests {
         #expect(!FileManager.default.fileExists(atPath: fixture.directory.appendingPathComponent(".runner-monitor-registration-transition.json").path))
     }
 
+    @MainActor
+    @Test("Review captures current registration metadata before editing name or work directory")
+    func preparesReviewedChange() async throws {
+        let fixture = try RegistrationTransitionFixture()
+        defer { fixture.remove() }
+        let app = try fixture.app()
+        await app.performRefresh()
+        let request = try await app.prepareRegistrationChange(for: fixture.directory.path, account: fixture.account, name: " reviewed-name ", workDirectory: "_reviewed-work")
+        #expect(request.destination.name == "reviewed-name")
+        #expect(request.destination.workDirectory == "_reviewed-work")
+        #expect(request.destination.target == fixture.target)
+        #expect(request.destination.labels == ["dedicated"])
+        #expect(!request.destination.includeDefaultLabels)
+        #expect(request.expectedSourceRegistration?.agentId == 41)
+        #expect(await fixture.installer.calls.isEmpty)
+    }
+
+    @MainActor
+    @Test("An unsafe work path cannot be presented as an applicable review")
+    func validatesBeforeReview() async throws {
+        let fixture = try RegistrationTransitionFixture()
+        defer { fixture.remove() }
+        let app = try fixture.app()
+        await app.performRefresh()
+        do {
+            _ = try await app.prepareRegistrationChange(for: fixture.directory.path, account: fixture.account, name: "valid-name", workDirectory: "../shared")
+            Issue.record("Unsafe work path was accepted for review")
+        } catch {
+            #expect(error.localizedDescription.contains("work directory"))
+        }
+        #expect(await fixture.installer.calls.isEmpty)
+    }
+
+    @MainActor
+    @Test("Name-only and work-only changes preserve the other field", arguments: [("renamed-only", "_work"), ("original-runner", "_changed-work")])
+    func changesOneField(_ values: (String, String)) async throws {
+        let fixture = try RegistrationTransitionFixture()
+        defer { fixture.remove() }
+        let app = try fixture.app()
+        await app.performRefresh()
+        app.selectedManagementRunnerID = fixture.directory.path
+        let id = try #require(app.submitRegistrationChange(for: fixture.directory.path, request: fixture.request(name: values.0, work: values.1), installer: fixture.installer))
+        let result = try await fixture.result(app, id)
+        #expect(result.succeeded)
+        #expect(app.runners.first?.registration?.agentName == values.0)
+        #expect(app.runners.first?.registration?.workFolder == values.1)
+        #expect(app.runners.first?.registration?.agentId != 41)
+        #expect(app.selectedManagementRunnerID == fixture.directory.path)
+    }
+
+    @MainActor
+    @Test("Remote name collisions and active jobs cannot remove the source", arguments: [false, true])
+    func refusesRemoteCollisionOrJob(_ busy: Bool) async throws {
+        let fixture = try RegistrationTransitionFixture()
+        defer { fixture.remove() }
+        if busy {
+            await fixture.provider.setBusy(true)
+        } else {
+            _ = await fixture.provider.add(fixture.request(name: "taken-name").destination)
+        }
+        let app = try fixture.app()
+        await app.performRefresh()
+        let id = try #require(app.submitRegistrationChange(for: fixture.directory.path, request: fixture.request(name: "taken-name"), installer: fixture.installer))
+        let result = try await fixture.result(app, id)
+        #expect(!result.succeeded)
+        #expect(await fixture.installer.calls.isEmpty)
+        #expect(fixture.launchd.mutations.isEmpty)
+        #expect(app.runners.first?.registration?.agentId == 41)
+    }
+
+    @MainActor
+    @Test("Existing work files and unsafe work paths are refused before interruption", arguments: ["occupied", "../shared"])
+    func refusesUnsafeWork(_ path: String) async throws {
+        let fixture = try RegistrationTransitionFixture()
+        defer { fixture.remove() }
+        try FileManager.default.createDirectory(at: fixture.directory.appendingPathComponent("occupied"), withIntermediateDirectories: true)
+        try "unrelated".write(to: fixture.directory.appendingPathComponent("occupied/data"), atomically: true, encoding: .utf8)
+        let app = try fixture.app()
+        await app.performRefresh()
+        let id = try #require(app.submitRegistrationChange(for: fixture.directory.path, request: fixture.request(work: path), installer: fixture.installer))
+        let result = try await fixture.result(app, id)
+        #expect(!result.succeeded)
+        #expect(await fixture.installer.calls.isEmpty)
+        #expect(try String(contentsOf: fixture.directory.appendingPathComponent("occupied/data"), encoding: .utf8) == "unrelated")
+    }
+
+    @MainActor
+    @Test("A partial destination configuration resumes without duplicate registration")
+    func retriesRetainedDestination() async throws {
+        let fixture = try RegistrationTransitionFixture()
+        defer { fixture.remove() }
+        await fixture.installer.failAfterNextConfiguration()
+        let app = try fixture.app()
+        await app.performRefresh()
+        let request = fixture.request(name: "retained-destination")
+        let firstID = try #require(app.submitRegistrationChange(for: fixture.directory.path, request: request, installer: fixture.installer))
+        let first = try await fixture.result(app, firstID)
+        #expect(!first.succeeded)
+        #expect(first.recoveryInstructions?.contains("retained") == true)
+        let retainedID = try #require(app.runners.first?.registration?.agentId)
+        let recoveredReview = try #require(await app.retainedRegistrationChange(for: fixture.directory.path))
+        #expect(recoveredReview.destination == request.destination)
+        #expect(recoveredReview.supervision == request.supervision)
+        let retryID = try #require(app.submitRegistrationChange(for: fixture.directory.path, request: request, installer: fixture.installer))
+        let retry = try await fixture.result(app, retryID)
+        #expect(retry.succeeded)
+        #expect(app.runners.first?.registration?.agentId == retainedID)
+        #expect(await fixture.installer.calls == ["remove", "configure"])
+        #expect(!FileManager.default.fileExists(atPath: fixture.directory.appendingPathComponent(".runner-monitor-registration-transition.json").path))
+    }
+
+    @MainActor
+    @Test("A review cannot overwrite a replacement local registration")
+    func rejectsStaleReview() async throws {
+        let fixture = try RegistrationTransitionFixture()
+        defer { fixture.remove() }
+        let app = try fixture.app()
+        await app.performRefresh()
+        let request = try await app.prepareRegistrationChange(for: fixture.directory.path, account: fixture.account, name: "reviewed-name", workDirectory: "_work")
+        try RegistrationTransitionFixture.writeRegistration(fixture.request().destination, id: 99, directory: fixture.directory)
+        await app.performRefresh()
+        let id = try #require(app.submitRegistrationChange(for: fixture.directory.path, request: request, installer: fixture.installer))
+        let result = try await fixture.result(app, id)
+        #expect(!result.succeeded)
+        #expect(await fixture.installer.calls.isEmpty)
+        #expect(app.runners.first?.registration?.agentId == 99)
+    }
+
 }
 
 struct RegistrationTransitionFixture {
@@ -183,6 +311,8 @@ actor RegistrationTransitionInstaller: RunnerInstalling {
     let provider: RegistrationTransitionGitHub
     var rejectDestination: Bool
     private(set) var calls: [String] = []
+    private var failAfterConfiguration = false
+    func failAfterNextConfiguration() { failAfterConfiguration = true }
     var removalHook: (@Sendable () throws -> Void)?
     func setRemovalHook(_ hook: @escaping @Sendable () throws -> Void) { removalHook = hook }
     init(provider: RegistrationTransitionGitHub, rejectDestination: Bool) { self.provider = provider; self.rejectDestination = rejectDestination }
@@ -192,6 +322,7 @@ actor RegistrationTransitionInstaller: RunnerInstalling {
         if rejectDestination, configuration.name != "original-runner" { rejectDestination = false; throw RunnerInstallationError.invalid("Destination rejected configuration.") }
         let registration = await provider.add(configuration)
         try RegistrationTransitionFixture.writeRegistration(configuration, id: registration.agentId, directory: directory)
+        if failAfterConfiguration { failAfterConfiguration = false; throw RunnerInstallationError.invalid("Configuration completed but command feedback was interrupted.") }
         return registration
     }
     func removeConfiguration(at directory: URL, token: GitHubRunnerToken, progress: @escaping @Sendable (String) async -> Void) async throws {
@@ -212,6 +343,10 @@ actor RegistrationTransitionGitHub: GitHubManaging {
         nextID += 1
         registrations[nextID] = (config.target, .init(id: nextID, name: config.name, status: "offline", busy: false, labels: config.labels.enumerated().map { .init(id: $0.offset, name: $0.element, type: "custom") }))
         return .init(agentId: nextID, agentName: config.name, gitHubUrl: config.target.registrationURL.absoluteString, workFolder: config.workDirectory)
+    }
+    func setBusy(_ busy: Bool) {
+        guard let (target, runner) = registrations[41] else { return }
+        registrations[41] = (target, .init(id: runner.id, name: runner.name, status: runner.status, busy: busy, labels: runner.labels))
     }
     func clear(_ id: Int) { registrations.removeValue(forKey: id) }
     func accounts() async throws -> [GitHubAccount] { [.init(login: "operator")] }
