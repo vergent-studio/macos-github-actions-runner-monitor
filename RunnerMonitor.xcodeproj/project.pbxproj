@@ -109,7 +109,7 @@
 		C25200000000000000000002 /* RunnerRemovalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/RunnerRemovalView.swift"; sourceTree = "<group>"; };
 		C25200000000000000000003 /* RunnerRemovalTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RunnerRemovalTests.swift"; sourceTree = "<group>"; };
 		C25200000000000000000004 /* RunnerManagementHistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/RunnerManagementHistoryView.swift"; sourceTree = "<group>"; };
-		A2B000010000000000000001 /* RunnerInstallation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerInstallation.swift; sourceTree = "<group>"; };
+		A2B000010000000000000001 /* RunnerInstallation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Management/RunnerInstallation.swift"; sourceTree = "<group>"; };
 		A2B000020000000000000001 /* RunnerInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerInstaller.swift; sourceTree = "<group>"; };
 		A2B000030000000000000001 /* RunnerInstallationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerInstallationView.swift; sourceTree = "<group>"; };
 		A2B000040000000000000001 /* RunnerInstallationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerInstallationTests.swift; sourceTree = "<group>"; };
