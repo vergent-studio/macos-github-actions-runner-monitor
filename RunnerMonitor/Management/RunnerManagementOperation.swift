@@ -3,6 +3,7 @@ import Foundation
 /// A reviewed, credential-free description of an operation and its original local state.
 public struct RunnerManagementPlan: Identifiable, Sendable, Equatable {
     public let id: UUID
+    public let createdAt: Date
     public let title: String
     public let runnerID: String
     public let directoryURL: URL
@@ -14,6 +15,7 @@ public struct RunnerManagementPlan: Identifiable, Sendable, Equatable {
 
     public init(title: String, runner: Runner, discoveryRootURL: URL, requiresIdle: Bool = true) {
         id = UUID()
+        createdAt = Date()
         self.title = title
         runnerID = runner.id
         directoryURL = runner.directoryURL
@@ -26,6 +28,7 @@ public struct RunnerManagementPlan: Identifiable, Sendable, Equatable {
 
     public init(title: String, directoryURL: URL, discoveryRootURL: URL) {
         id = UUID()
+        createdAt = Date()
         self.title = title
         self.directoryURL = directoryURL.standardizedFileURL
         runnerID = self.directoryURL.path
