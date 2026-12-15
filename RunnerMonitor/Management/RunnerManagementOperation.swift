@@ -43,13 +43,15 @@ public struct RunnerManagementResult: Sendable, Equatable {
     public let message: String
     public let completedSteps: [String]
     public let recoveryInstructions: String?
+    public let resultingRunnerID: String?
     public var succeeded: Bool { outcome == .succeeded }
 
-    public init(outcome: Outcome, message: String, completedSteps: [String] = [], recoveryInstructions: String? = nil) {
+    public init(outcome: Outcome, message: String, completedSteps: [String] = [], recoveryInstructions: String? = nil, resultingRunnerID: String? = nil) {
         self.outcome = outcome
         self.message = SecretRedactor.redact(message)
         self.completedSteps = completedSteps.map(SecretRedactor.redact)
         self.recoveryInstructions = recoveryInstructions.map(SecretRedactor.redact)
+        self.resultingRunnerID = resultingRunnerID
     }
 }
 

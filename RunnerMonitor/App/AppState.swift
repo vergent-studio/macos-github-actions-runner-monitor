@@ -533,9 +533,20 @@ public final class AppState {
     public func submitManagementOperation(
         _ plan: RunnerManagementPlan,
         deferUntilIdle: Bool = false,
+        additionalRunnerIDs: [String] = [],
         execute: @escaping @Sendable (RunnerManagementContext) async -> RunnerManagementResult
     ) -> UUID? {
         guard reserveServiceAction(for: plan.runnerID, serviceName: plan.expectedServiceConfig?.serviceName) else { return nil }
+        var reservedPaths: [String] = []
+        for path in Set(additionalRunnerIDs.map { URL(fileURLWithPath: $0).standardizedFileURL.resolvingSymlinksInPath().path }) where path != plan.runnerID {
+            guard reserveServiceAction(for: path, serviceName: nil) else {
+                for reserved in reservedPaths { releaseServiceAction(for: reserved) }
+                releaseServiceAction(for: plan.runnerID)
+                return nil
+            }
+            reservedPaths.append(path)
+        }
+        let additionalReservations = reservedPaths
         managementOperations[plan.id] = RunnerManagementOperation(plan: plan, state: .pending("Checking runner activity…"))
         let discovery = self.discovery
         let launchd = launchdReader
@@ -546,6 +557,7 @@ public final class AppState {
             guard let self else { return }
             defer {
                 self.releaseServiceAction(for: plan.runnerID)
+                for reserved in additionalReservations { self.releaseServiceAction(for: reserved) }
                 self.managementTasks.removeValue(forKey: plan.id)
             }
             while !Task.isCancelled {
@@ -601,6 +613,10 @@ public final class AppState {
                     }, discovery: discovery, launchdReader: launchd, logReader: logs, lifecycle: lifecycle
                 )
                 let result = await Task.detached(priority: .userInitiated) { await execute(context) }.value
+                if let resultingID = result.resultingRunnerID {
+                    if self.selectedManagementRunnerID == plan.runnerID { self.selectedManagementRunnerID = resultingID }
+                    if self.selectedRunnerId == plan.runnerID { self.selectedRunnerId = resultingID }
+                }
                 await self.performRefresh()
                 self.finishManagement(plan.id, result: result)
                 return
@@ -618,6 +634,15 @@ public final class AppState {
     public func cancelPendingManagementOperations() {
         for operation in managementOperations.values where operation.state.isPending {
             cancelPendingManagementOperation(operation.id)
+        }
+    }
+
+    @discardableResult
+    public func submitRunnerRelocation(for runnerID: String, destinationURL: URL, deferUntilIdle: Bool = false) -> UUID? {
+        guard let runner = runners.first(where: { $0.id == runnerID }) else { return nil }
+        let plan = RunnerManagementPlan(title: "Relocate runner installation", runner: runner, discoveryRootURL: discoveryRootURL)
+        return submitManagementOperation(plan, deferUntilIdle: deferUntilIdle, additionalRunnerIDs: [destinationURL.path]) { context in
+            await RunnerRelocation.move(to: destinationURL, context: context)
         }
     }
 

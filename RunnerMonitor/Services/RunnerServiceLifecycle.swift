@@ -257,6 +257,7 @@ struct RunnerServiceLifecycle: Sendable {
 
     fileprivate struct LogPosition: Sendable {
         let inode: UInt64
+        let device: UInt64
         let size: UInt64
     }
 
@@ -265,17 +266,17 @@ struct RunnerServiceLifecycle: Sendable {
               attrs[.type] as? FileAttributeType == .typeRegular,
               let inode = attrs[.systemFileNumber] as? NSNumber,
               let size = attrs[.size] as? NSNumber else { return nil }
-        return LogPosition(inode: inode.uint64Value, size: size.uint64Value)
+        return LogPosition(inode: inode.uint64Value, device: (attrs[.systemNumber] as? NSNumber)?.uint64Value ?? 0, size: size.uint64Value)
     }
 
     private func outputFailure(for config: RunnerServiceConfig, since baseline: [URL: LogPosition]) -> String? {
         if let url = config.standardOutURL,
-           let output = Self.newOutput(at: url, since: baseline[url]),
+           let output = Self.newOutput(at: url, since: Self.previousPosition(for: url, in: baseline)),
            case let parsed = RunnerLogReader.parseServiceStdout(output), parsed.isFatalFailure {
             return parsed.failureMessage
         }
         if let url = config.standardErrorURL,
-           let output = Self.newOutput(at: url, since: baseline[url]),
+           let output = Self.newOutput(at: url, since: Self.previousPosition(for: url, in: baseline)),
            let fatalLine = output.components(separatedBy: .newlines).last(where: {
                $0.contains("Stopping the runner after") || $0.contains("Session Conflict error, stop the service")
            }) {
@@ -284,10 +285,16 @@ struct RunnerServiceLifecycle: Sendable {
         return nil
     }
 
+    private static func previousPosition(for url: URL, in baseline: [URL: LogPosition]) -> LogPosition? {
+        if let exact = baseline[url] { return exact }
+        guard let current = logPosition(url) else { return nil }
+        return baseline.values.first { $0.inode == current.inode && $0.device == current.device }
+    }
+
     private static func newOutput(at url: URL, since previous: LogPosition?) -> String? {
         guard let current = logPosition(url) else { return nil }
         let limit: UInt64 = 128 * 1024
-        let oldSize = previous.flatMap { $0.inode == current.inode && $0.size <= current.size ? $0.size : nil } ?? 0
+        let oldSize = previous.flatMap { $0.inode == current.inode && $0.device == current.device && $0.size <= current.size ? $0.size : nil } ?? 0
         let start = max(oldSize, current.size > limit ? current.size - limit : 0)
         guard start < current.size, let handle = try? RunnerLogReader.openRegularLog(url) else { return nil }
         defer { try? handle.close() }
