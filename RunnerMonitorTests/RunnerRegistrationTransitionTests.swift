@@ -21,6 +21,70 @@ struct RunnerRegistrationTransitionTests {
         #expect(await fixture.installer.calls == ["remove", "configure"])
     }
     @MainActor
+    @Test("Registration replacement during the final GitHub check is never removed")
+    func refusesReplacementAfterGitHubCheck() async throws {
+        let fixture = try RegistrationTransitionFixture()
+        defer { fixture.remove() }
+        let app = try fixture.app()
+        await app.performRefresh()
+        let replacement = RunnerRegistrationConfiguration(account: fixture.account, target: fixture.target, name: "external-replacement", workDirectory: "_work")
+        await fixture.provider.setRunnerReadHook {
+            try RegistrationTransitionFixture.writeRegistration(replacement, id: 999, directory: fixture.directory)
+        }
+        let id = try #require(app.submitRegistrationChange(for: fixture.directory.path, request: fixture.request(name: "requested-name"), installer: fixture.installer))
+        let result = try await fixture.result(app, id)
+        #expect(!result.succeeded)
+        #expect(await fixture.installer.calls.isEmpty)
+        #expect(app.runners.first?.registration?.agentId == 999)
+    }
+
+    @MainActor
+    @Test("Failed removal recovery never overwrites an external service replacement")
+    func recoveryPreservesExternalReplacement() async throws {
+        let fixture = try RegistrationTransitionFixture()
+        defer { fixture.remove() }
+        let plist = fixture.agents.appendingPathComponent("actions.runner.example-org.original-runner.plist")
+        let external = Data("external replacement must remain".utf8)
+        await fixture.installer.setRemovalHook {
+            try external.write(to: plist, options: .atomic)
+            throw RunnerInstallationError.invalid("Removal failed after service uninstall.")
+        }
+        let app = try fixture.app()
+        await app.performRefresh()
+        let id = try #require(app.submitRegistrationChange(for: fixture.directory.path, request: fixture.request(name: "requested-name"), installer: fixture.installer))
+        let result = try await fixture.result(app, id)
+        #expect(!result.succeeded)
+        #expect(try Data(contentsOf: plist) == external)
+        #expect(FileManager.default.fileExists(atPath: fixture.directory.appendingPathComponent(".runner-monitor-registration-transition.json").path))
+        #expect(fixture.launchd.mutations.isEmpty)
+    }
+
+    @MainActor
+    @Test("A retained source registration can resume after failed service recovery")
+    func resumesRetainedSourceRegistration() async throws {
+        let fixture = try RegistrationTransitionFixture()
+        defer { fixture.remove() }
+        let plist = fixture.agents.appendingPathComponent("actions.runner.example-org.original-runner.plist")
+        await fixture.installer.setRemovalHook {
+            try Data("external replacement".utf8).write(to: plist, options: .atomic)
+            throw RunnerInstallationError.invalid("Source removal rejected.")
+        }
+        let app = try fixture.app()
+        await app.performRefresh()
+        let request = fixture.request(name: "requested-name")
+        let first = try #require(app.submitRegistrationChange(for: fixture.directory.path, request: request, installer: fixture.installer))
+        #expect(!(try await fixture.result(app, first)).succeeded)
+        try FileManager.default.removeItem(at: plist) // Operator resolved the external conflict.
+        await app.performRefresh()
+        let retry = try #require(app.submitRegistrationChange(for: fixture.directory.path, request: request, installer: fixture.installer))
+        let result = try await fixture.result(app, retry)
+        #expect(result.succeeded)
+        #expect(app.runners.first?.registration?.agentName == "requested-name")
+        #expect(await fixture.installer.calls == ["remove", "remove", "configure"])
+        #expect(!FileManager.default.fileExists(atPath: fixture.directory.appendingPathComponent(".runner-monitor-registration-transition.json").path))
+    }
+
+    @MainActor
     @Test("An unchanged registration edit preserves the service and remote registration")
     func unchangedRegistration() async throws {
         let fixture = try RegistrationTransitionFixture()
@@ -119,6 +183,8 @@ actor RegistrationTransitionInstaller: RunnerInstalling {
     let provider: RegistrationTransitionGitHub
     var rejectDestination: Bool
     private(set) var calls: [String] = []
+    var removalHook: (@Sendable () throws -> Void)?
+    func setRemovalHook(_ hook: @escaping @Sendable () throws -> Void) { removalHook = hook }
     init(provider: RegistrationTransitionGitHub, rejectDestination: Bool) { self.provider = provider; self.rejectDestination = rejectDestination }
     func prepareDistribution(_ package: GitHubRunnerDownload, at directory: URL, progress: @escaping @Sendable (String) async -> Void) async throws {}
     func configure(at directory: URL, configuration: RunnerRegistrationConfiguration, token: GitHubRunnerToken, progress: @escaping @Sendable (String) async -> Void) async throws -> RunnerRegistration {
@@ -130,6 +196,7 @@ actor RegistrationTransitionInstaller: RunnerInstalling {
     }
     func removeConfiguration(at directory: URL, token: GitHubRunnerToken, progress: @escaping @Sendable (String) async -> Void) async throws {
         calls.append("remove")
+        if let hook = removalHook { removalHook = nil; try hook() }
         let registration = try JSONDecoder().decode(RunnerRegistration.self, from: Data(contentsOf: directory.appendingPathComponent(".runner")))
         await provider.clear(registration.agentId)
         for name in [".runner", ".credentials"] { try FileManager.default.removeItem(at: directory.appendingPathComponent(name)) }
@@ -139,6 +206,8 @@ actor RegistrationTransitionInstaller: RunnerInstalling {
 actor RegistrationTransitionGitHub: GitHubManaging {
     var registrations: [Int: (GitHubRunnerTarget, GitHubRemoteRunner)] = [41: (.init(scope: .organization, owner: "example-org"), .init(id: 41, name: "original-runner", status: "offline", busy: false, labels: [.init(id: 1, name: "dedicated", type: "custom")]))]
     var nextID = 50
+    var runnerReadHook: (@Sendable () throws -> Void)?
+    func setRunnerReadHook(_ hook: @escaping @Sendable () throws -> Void) { runnerReadHook = hook }
     func add(_ config: RunnerRegistrationConfiguration) -> RunnerRegistration {
         nextID += 1
         registrations[nextID] = (config.target, .init(id: nextID, name: config.name, status: "offline", busy: false, labels: config.labels.enumerated().map { .init(id: $0.offset, name: $0.element, type: "custom") }))
@@ -149,7 +218,9 @@ actor RegistrationTransitionGitHub: GitHubManaging {
     func connectAccount(host: String, progress: @escaping @Sendable (String) -> Void) async throws -> [GitHubAccount] { try await accounts() }
     func targets(for account: GitHubAccount) async throws -> [GitHubRunnerTarget] { [.init(scope: .organization, owner: "example-org")] }
     func inventory(for target: GitHubRunnerTarget, account: GitHubAccount) async throws -> GitHubRunnerInventory { .init(runners: registrations.values.filter { $0.0.id == target.id }.map { $0.1 }, groups: []) }
-    func runner(id: Int, target: GitHubRunnerTarget, account: GitHubAccount) async throws -> GitHubRemoteRunner? { registrations[id].flatMap { $0.0.id == target.id ? $0.1 : nil } }
+    func runner(id: Int, target: GitHubRunnerTarget, account: GitHubAccount) async throws -> GitHubRemoteRunner? {
+        if let hook = runnerReadHook { runnerReadHook = nil; try hook() }
+        return registrations[id].flatMap { $0.0.id == target.id ? $0.1 : nil } }
     func downloads(target: GitHubRunnerTarget, account: GitHubAccount) async throws -> [GitHubRunnerDownload] { [] }
     func registrationToken(target: GitHubRunnerTarget, account: GitHubAccount) async throws -> GitHubRunnerToken { .init(value: "transient-fixture-token", expiresAt: Date().addingTimeInterval(3600)) }
     func removalToken(target: GitHubRunnerTarget, account: GitHubAccount) async throws -> GitHubRunnerToken { try await registrationToken(target: target, account: account) }
