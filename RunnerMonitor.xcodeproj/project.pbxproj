@@ -56,6 +56,9 @@
 		A122D2000000000000000000 /* RunnerRegistrationTransitionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A222D2000000000000000000 /* RunnerRegistrationTransitionTests.swift */; };
 		A122D3000000000000000000 /* RunnerRegistrationEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A222D3000000000000000000 /* RunnerRegistrationEditorView.swift */; };
 		A122D4000000000000000000 /* RunnerRegistrationEditing.swift in Sources */ = {isa = PBXBuildFile; fileRef = A222D4000000000000000000 /* RunnerRegistrationEditing.swift */; };
+		C23100000000000000000001 /* RunnerRegistrationMigration.swift in Sources */ = {isa = PBXBuildFile; fileRef = C23200000000000000000001 /* RunnerRegistrationMigration.swift */; };
+		C23100000000000000000002 /* RunnerRegistrationMigrationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C23200000000000000000002 /* RunnerRegistrationMigrationView.swift */; };
+		C23100000000000000000003 /* RunnerRegistrationMigrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C23200000000000000000003 /* RunnerRegistrationMigrationTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -121,6 +124,9 @@
 		A222D2000000000000000000 /* RunnerRegistrationTransitionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RunnerRegistrationTransitionTests.swift"; sourceTree = "<group>"; };
 		A222D3000000000000000000 /* RunnerRegistrationEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RunnerRegistrationEditorView.swift"; sourceTree = "<group>"; };
 		A222D4000000000000000000 /* RunnerRegistrationEditing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Management/RunnerRegistrationEditing.swift"; sourceTree = "<group>"; };
+		C23200000000000000000001 /* RunnerRegistrationMigration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Management/RunnerRegistrationMigration.swift"; sourceTree = "<group>"; };
+		C23200000000000000000002 /* RunnerRegistrationMigrationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/RunnerRegistrationMigrationView.swift"; sourceTree = "<group>"; };
+		C23200000000000000000003 /* RunnerRegistrationMigrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RunnerRegistrationMigrationTests.swift"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -153,6 +159,8 @@
 		A50000020000000000000001 /* RunnerMonitor */ = {
 			isa = PBXGroup;
 			children = (
+				C23200000000000000000002 /* RunnerRegistrationMigrationView.swift */,
+				C23200000000000000000001 /* RunnerRegistrationMigration.swift */,
 				C25200000000000000000004 /* RunnerManagementHistoryView.swift */,
 				A220D1000000000000000000 /* RunnerMetadataEditor.swift */,
 				B24200020000000000000001 /* RunnerRelocationView.swift */,
@@ -249,6 +257,7 @@
 			isa = PBXGroup;
 			children = (
 				A218B5000000000000000001 /* GitHubSecurityTests.swift */,
+				C23200000000000000000003 /* RunnerRegistrationMigrationTests.swift */,
 				A220D3000000000000000000 /* RunnerMetadataTests.swift */,
 				A218B5000000000000000002 /* RunnerInstallerSafetyTests.swift */,
 				B24200030000000000000001 /* RunnerRelocationTests.swift */,
@@ -361,6 +370,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C23100000000000000000002 /* RunnerRegistrationMigrationView.swift in Sources */,
+				C23100000000000000000001 /* RunnerRegistrationMigration.swift in Sources */,
 				C25100000000000000000004 /* RunnerManagementHistoryView.swift in Sources */,
 				B24100020000000000000001 /* RunnerRelocationView.swift in Sources */,
 				B24100010000000000000001 /* RunnerRelocation.swift in Sources */,
@@ -408,6 +419,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A118B5000000000000000001 /* GitHubSecurityTests.swift in Sources */,
+				C23100000000000000000003 /* RunnerRegistrationMigrationTests.swift in Sources */,
 				A120D3000000000000000000 /* RunnerMetadataTests.swift in Sources */,
 				A118B5000000000000000002 /* RunnerInstallerSafetyTests.swift in Sources */,
 				B24100030000000000000001 /* RunnerRelocationTests.swift in Sources */,

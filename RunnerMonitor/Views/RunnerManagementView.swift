@@ -79,6 +79,8 @@ public struct RunnerManagementView: View {
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(8)
                                 }
+                                RunnerRegistrationMigrationView(appState: appState, runner: runner)
+                                    .id("migration-" + runner.id)
                                 RunnerMetadataEditorView(appState: appState, runner: runner).id("metadata-\(runner.id)")
                                 RunnerRelocationView(appState: appState, runner: runner)
                                     .id("relocation-" + runner.id)
