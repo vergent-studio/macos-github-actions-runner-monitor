@@ -5,6 +5,7 @@ public struct GitHubManagementView: View {
     @Bindable private var state: GitHubManagementState
     private let runner: Runner?
     @State private var hostname = "github.com"
+    @State private var showConnectConfirmation = false
 
     public init(state: GitHubManagementState, runner: Runner?) {
         self.state = state
@@ -37,9 +38,11 @@ public struct GitHubManagementView: View {
                         ProgressView().controlSize(.small)
                         Button("Cancel sign-in") { state.cancelConnection() }
                     } else {
-                        Button("Connect account…") { state.connectAccount(host: hostname) }
+                        Button("Connect account…") { showConnectConfirmation = true }
                     }
                 }
+                Text("Organization runner management requires organization administration permission. Account sign-in requests the admin:org OAuth scope and stores the connected credential in macOS Keychain.")
+                    .font(.caption).foregroundStyle(.secondary)
                 if let message = state.connectionMessage {
                     Text(message).font(.callout).textSelection(.enabled)
                     if state.isConnecting {
@@ -97,6 +100,12 @@ public struct GitHubManagementView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(10)
+        }
+        .confirmationDialog("Connect a GitHub account?", isPresented: $showConnectConfirmation) {
+            Button("Continue to GitHub Sign-In") { state.connectAccount(host: hostname) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("GitHub will ask you to authorize repository access and the admin:org scope needed to manage organization runners. The credential is stored securely in macOS Keychain.")
         }
         .task {
             if state.accountState == .idle { await state.refreshAccounts() }
