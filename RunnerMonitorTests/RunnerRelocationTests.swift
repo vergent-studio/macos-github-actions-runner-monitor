@@ -173,6 +173,106 @@ struct RunnerRelocationTests {
     }
 
     @MainActor
+    @Test("Rollback preserves a newly occupied source and a valid destination")
+    func rollbackOccupiedSource() async throws {
+        let fixture = try RelocationFixture()
+        defer { fixture.remove() }
+        try fixture.writeSession(busy: false)
+        let source = fixture.runner
+        let destination = fixture.root.appendingPathComponent("runner-moved")
+        fixture.launchd.bootstrapAction = { _, _ in
+            try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+            try Data("external".utf8).write(to: source.appendingPathComponent("sentinel"))
+            throw CocoaError(.fileWriteUnknown)
+        }
+        let app = fixture.app()
+        await app.performRefresh()
+        let id = try #require(app.submitRunnerRelocation(for: source.path, destinationURL: destination))
+        await waitForOperation(app, id)
+        let policy = try #require(PropertyListSerialization.propertyList(from: Data(contentsOf: fixture.plist), options: [], format: nil) as? [String: Any])
+        #expect(policy["WorkingDirectory"] as? String == destination.path)
+        #expect(try String(contentsOf: source.appendingPathComponent("sentinel"), encoding: .utf8) == "external")
+        #expect(FileManager.default.fileExists(atPath: destination.appendingPathComponent(".runner").path))
+    }
+
+    @MainActor
+    @Test("Rollback leaves a live replacement installation in place")
+    func rollbackLiveDestination() async throws {
+        let fixture = try RelocationFixture()
+        defer { fixture.remove() }
+        try fixture.writeSession(busy: false)
+        let destination = fixture.root.appendingPathComponent("runner-moved")
+        let service = fixture.service
+        fixture.launchd.bootstrapAction = { mock, _ in
+            mock.set(.init(serviceName: service, isLoaded: true, pid: 5555, processStartedAt: Date()))
+            throw CocoaError(.fileWriteUnknown)
+        }
+        let app = fixture.app()
+        await app.performRefresh()
+        let id = try #require(app.submitRunnerRelocation(for: fixture.runner.path, destinationURL: destination))
+        await waitForOperation(app, id)
+        #expect(!FileManager.default.fileExists(atPath: fixture.runner.path))
+        #expect(FileManager.default.fileExists(atPath: destination.appendingPathComponent(".runner").path))
+        let policy = try #require(PropertyListSerialization.propertyList(from: Data(contentsOf: fixture.plist), options: [], format: nil) as? [String: Any])
+        #expect(policy["WorkingDirectory"] as? String == destination.path)
+        #expect(fixture.launchd.mutations == ["bootout", "bootstrap"])
+    }
+
+    @MainActor
+    @Test("Rollback does not write configuration into a replaced destination")
+    func rollbackReplacedDestination() async throws {
+        let fixture = try RelocationFixture()
+        defer { fixture.remove() }
+        try fixture.writeSession(busy: false)
+        let destination = fixture.root.appendingPathComponent("runner-moved")
+        let preserved = fixture.root.appendingPathComponent("runner-preserved")
+        fixture.launchd.bootstrapAction = { _, _ in
+            try FileManager.default.moveItem(at: destination, to: preserved)
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+            try Data("external".utf8).write(to: destination.appendingPathComponent("sentinel"))
+            throw CocoaError(.fileWriteUnknown)
+        }
+        let app = fixture.app()
+        await app.performRefresh()
+        let id = try #require(app.submitRunnerRelocation(for: fixture.runner.path, destinationURL: destination))
+        await waitForOperation(app, id)
+        #expect(try String(contentsOf: destination.appendingPathComponent("sentinel"), encoding: .utf8) == "external")
+        #expect(!FileManager.default.fileExists(atPath: destination.appendingPathComponent(".runner").path))
+        #expect(FileManager.default.fileExists(atPath: preserved.appendingPathComponent(".runner").path))
+    }
+
+    @MainActor
+    @Test("Moved service log paths retain historical failure baselines")
+    func movedOutputBaselines() async throws {
+        let fixture = try RelocationFixture()
+        defer { fixture.remove() }
+        try fixture.writeSession(busy: false)
+        let stdout = fixture.runner.appendingPathComponent("stdout.log")
+        let stderr = fixture.runner.appendingPathComponent("stderr.log")
+        try Data().write(to: stdout)
+        try Data("Stopping the runner after 10 consecutive re-tryable failures\n".utf8).write(to: stderr)
+        try FileManager.default.setAttributes([.modificationDate: fixture.startedAt.addingTimeInterval(-10)], ofItemAtPath: stderr.path)
+        var policy = try #require(PropertyListSerialization.propertyList(from: Data(contentsOf: fixture.plist), options: [], format: nil) as? [String: Any])
+        policy["StandardOutPath"] = stdout.path
+        policy["StandardErrorPath"] = stderr.path
+        try PropertyListSerialization.data(fromPropertyList: policy, format: .xml, options: 0).write(to: fixture.plist)
+        let destination = fixture.root.appendingPathComponent("runner-moved")
+        let service = fixture.service
+        fixture.launchd.bootstrapAction = { mock, _ in
+            let now = Date()
+            mock.set(.init(serviceName: service, isLoaded: true, pid: 9876, processStartedAt: now))
+            let stamp = ISO8601DateFormatter().string(from: now).replacingOccurrences(of: "T", with: " ")
+            try "[\(stamp) INFO CommandLineParser] Adding Command: run\n[\(stamp) INFO Terminal] WRITE LINE: Listening for Jobs\n".write(to: destination.appendingPathComponent("_diag/Runner_new.log"), atomically: true, encoding: .utf8)
+        }
+        let app = fixture.app()
+        await app.performRefresh()
+        let id = try #require(app.submitRunnerRelocation(for: fixture.runner.path, destinationURL: destination))
+        await waitForOperation(app, id)
+        guard case .completed(let result) = app.managementOperations[id]?.state else { Issue.record("Operation unfinished"); return }
+        #expect(result.succeeded)
+    }
+
+    @MainActor
     private func waitForOperation(_ app: AppState, _ id: UUID) async {
         let deadline = ContinuousClock.now.advanced(by: .seconds(3))
         while app.managementOperations[id]?.state.isFinished != true, ContinuousClock.now < deadline {

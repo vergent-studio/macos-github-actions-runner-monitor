@@ -31,6 +31,9 @@ struct RunnerRelocation {
         var originalPlist: Data?
         var originals: [String: Data] = [:]
         var destination = destinationURL
+        var movedIdentity: UInt64?
+        var writtenFiles: [String: Data] = [:]
+        var writtenPlist: Data?
         do {
             destination = try Self.destination(destinationURL, for: candidate, root: context.discoveryRootURL, prefix: context.discovery.directoryPrefix)
             let service = context.launchdReader.readStatus(for: config.serviceName)
@@ -98,6 +101,9 @@ struct RunnerRelocation {
             // moveItem refuses an existing destination. A destination created after validation is retained.
             try FileManager.default.moveItem(at: source, to: destination)
             moved = true
+            movedIdentity = Self.directoryIdentity(destination)
+            writtenFiles = updatedFiles
+            writtenPlist = updatedPlist
             completed.append("Moved the installation and its contained work files")
             for (name, contents) in updatedFiles { try contents.write(to: destination.appendingPathComponent(name), options: .atomic) }
             try updatedPlist.write(to: plist, options: .atomic)
@@ -128,9 +134,46 @@ struct RunnerRelocation {
             let failure = SecretRedactor.redact(error.localizedDescription)
             do {
                 if moved {
+                    // Rollback is itself a disruptive operation. Inspect without changing anything
+                    // before restoring paths, and retain the destination if another owner appeared.
+                    guard !FileManager.default.fileExists(atPath: source.path),
+                          let movedIdentity, Self.directoryIdentity(destination) == movedIdentity else {
+                        throw Self.error("The source or destination changed during relocation. The destination configuration has been retained for manual recovery.")
+                    }
+                    let rollbackService = context.launchdReader.readStatus(for: config.serviceName)
+                    guard rollbackService.querySucceeded, !rollbackService.isRunning else {
+                        throw Self.error("The destination service is running or its activity is unknown. Its installation was retained in place.")
+                    }
+                    guard let rollbackCandidate = context.discovery.inspectCandidate(at: destination, canonicalRootURL: context.discoveryRootURL),
+                          !rollbackCandidate.escapedRootBoundary else {
+                        throw Self.error("The destination installation can no longer be validated.")
+                    }
+                    let rollbackLogs = context.logReader.readSnapshot(for: rollbackCandidate)
+                    guard rollbackLogs.currentJob == nil, !rollbackLogs.hasPendingJob,
+                          !rollbackLogs.isManualSession || rollbackLogs.sessionExited else {
+                        throw Self.error("The destination has active or indeterminate listener activity. Its installation was retained in place.")
+                    }
+                    for (name, original) in originals {
+                        let file = destination.appendingPathComponent(name)
+                        let current = try Data(contentsOf: file)
+                        guard file.resolvingSymlinksInPath().path == file.path,
+                              current == original || current == writtenFiles[name] else {
+                            throw Self.error("A destination configuration file changed after relocation. Retain it for manual recovery.")
+                        }
+                    }
+                    let currentPlist = try Data(contentsOf: plist)
+                    guard currentPlist == originalPlist || currentPlist == writtenPlist else {
+                        throw Self.error("The LaunchAgent configuration changed after relocation. Retain it for manual recovery.")
+                    }
+                    if let refusal = context.lifecycle.refusalIfServiceChanged(since: rollbackService) {
+                        throw Self.error(refusal.message)
+                    }
+                    if rollbackService.isLoaded { try controller.bootout(serviceName: config.serviceName) }
+                    guard !FileManager.default.fileExists(atPath: source.path), Self.directoryIdentity(destination) == movedIdentity else {
+                        throw Self.error("The source or destination changed while checking recovery. The installation was retained in place.")
+                    }
                     if let originalPlist { try originalPlist.write(to: plist, options: .atomic) }
                     for (name, data) in originals { try data.write(to: destination.appendingPathComponent(name), options: .atomic) }
-                    guard !FileManager.default.fileExists(atPath: source.path) else { throw Self.error("The original path is occupied. Restore the relocation backup manually.") }
                     try FileManager.default.moveItem(at: destination, to: source)
                     moved = false
                     completed.append("Restored the original installation and configuration")
@@ -141,9 +184,15 @@ struct RunnerRelocation {
             } catch {
                 return .init(outcome: .failed, message: failure, completedSteps: completed,
                              recoveryInstructions: "Recovery could not complete. Inspect \(source.path), \(destination.path), and the relocation backup before retrying. \(SecretRedactor.redact(error.localizedDescription))",
-                             resultingRunnerID: moved ? destination.path : nil)
+                             resultingRunnerID: moved && Self.directoryIdentity(destination) == movedIdentity ? destination.path : nil)
             }
         }
+    }
+
+    private static func directoryIdentity(_ url: URL) -> UInt64? {
+        guard let values = try? FileManager.default.attributesOfItem(atPath: url.path),
+              values[.type] as? FileAttributeType == .typeDirectory else { return nil }
+        return (values[.systemFileNumber] as? NSNumber)?.uint64Value
     }
 
     private static func rebased(_ path: String, source: URL, destination: URL) -> String {
