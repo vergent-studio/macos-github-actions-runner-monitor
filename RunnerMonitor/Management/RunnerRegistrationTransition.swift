@@ -130,7 +130,7 @@ struct RunnerRegistrationTransition {
                 let immediateLogs = context.logReader.readSnapshot(for: immediatelyCurrent)
                 guard !immediateLogs.hasPendingJob, immediateLogs.currentJob == nil, !(immediateLogs.isManualSession && !immediateLogs.sessionExited), immediateLogs.logAccessError == nil else { throw RunnerInstallationError.invalid("Current job or manual listener activity cannot be interrupted.") }
                 serviceRemoved = immediatelyCurrent.serviceConfig?.isServiceFilePresent == true || immediatelyCurrent.serviceConfig?.isPlistPresent == true
-                try uninstallService(candidate: immediatelyCurrent, context: context)
+                try await uninstallService(candidate: immediatelyCurrent, context: context)
                 steps.append("Backed up and uninstalled the source service")
                 try await installer.removeConfiguration(at: directory, token: removalToken, progress: context.reportProgress)
                 sourceRemoved = true
@@ -228,7 +228,7 @@ struct RunnerRegistrationTransition {
         }
     }
 
-    private static func uninstallService(candidate: DiscoveredRunnerCandidate, context: RunnerManagementContext) throws {
+    private static func uninstallService(candidate: DiscoveredRunnerCandidate, context: RunnerManagementContext) async throws {
         guard let config = candidate.serviceConfig, config.isServiceFilePresent || config.isPlistPresent else { return }
         guard let plist = context.lifecycle.validatedPlist(for: candidate, config: config), let controller = context.launchdReader as? any LaunchdServiceControlling else { throw RunnerInstallationError.invalid("The source LaunchAgent cannot be safely uninstalled.") }
         let service = context.launchdReader.readStatus(for: config.serviceName)
@@ -236,11 +236,52 @@ struct RunnerRegistrationTransition {
         if logs.hasPendingJob || logs.currentJob != nil || (logs.isManualSession && !logs.sessionExited) { throw RunnerInstallationError.invalid("Current job or manual listener activity cannot be interrupted.") }
         if let refusal = context.lifecycle.refusalToInterrupt(service: service, logs: logs) { throw RunnerInstallationError.invalid(refusal.message) }
         if let refusal = context.lifecycle.refusalIfServiceChanged(since: service) { throw RunnerInstallationError.invalid(refusal.message) }
-        if service.isLoaded { try controller.bootout(serviceName: config.serviceName) }
-        let stopped = context.launchdReader.readStatus(for: config.serviceName)
-        guard stopped.querySucceeded, !stopped.isLoaded, !stopped.isRunning else { throw RunnerInstallationError.invalid("The source service could not be verified as stopped. Registration changes were stopped.") }
-        try FileManager.default.removeItem(at: plist)
+        let identity = try directoryIdentity(candidate.directoryURL)
         let reference = candidate.directoryURL.appendingPathComponent(".service")
+        let plistData = try Data(contentsOf: plist)
+        let referenceData = try Data(contentsOf: reference)
+        if service.isLoaded { try controller.bootout(serviceName: config.serviceName) }
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(3))
+        while true {
+            try Task.checkCancellation()
+            let stopped = context.launchdReader.readStatus(for: config.serviceName)
+            guard stopped.querySucceeded else { throw RunnerInstallationError.invalid("The source service state became unknown while waiting for unload. Registration changes were stopped.") }
+            if !stopped.isLoaded {
+                guard !stopped.isRunning else { throw RunnerInstallationError.invalid("The source service reported contradictory live state during unload.") }
+                break
+            }
+            // The original process may still be exiting. A replacement process or
+            // changed service configuration is never treated as successful bootout.
+            guard service.isLoaded, stopped.serviceName == service.serviceName,
+                  stopped.runsCount == service.runsCount, stopped.plistPath == service.plistPath,
+                  stopped.programPath == service.programPath, stopped.workingDirectoryPath == service.workingDirectoryPath,
+                  (!stopped.isRunning && stopped.pid == nil || service.isRunning && stopped.pid == service.pid && stopped.processStartedAt == service.processStartedAt) else {
+                throw RunnerInstallationError.invalid("The source service changed while waiting for unload. Inspect the replacement before retrying.")
+            }
+            let currentLogs = context.logReader.readSnapshot(for: candidate)
+            guard !currentLogs.hasPendingJob, currentLogs.currentJob == nil, !(currentLogs.isManualSession && !currentLogs.sessionExited) else {
+                throw RunnerInstallationError.invalid("New job or manual listener activity appeared while waiting for service unload.")
+            }
+            guard clock.now < deadline else { throw RunnerInstallationError.invalid("The source service did not finish unloading within three seconds. Registration changes were stopped; retry after inspecting its state.") }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        guard try directoryIdentity(candidate.directoryURL) == identity,
+              let current = context.discovery.inspectCandidate(at: candidate.directoryURL, canonicalRootURL: context.discoveryRootURL),
+              current.registration == candidate.registration, current.serviceConfig == candidate.serviceConfig,
+              context.lifecycle.validatedPlist(for: current, config: config) == plist,
+              try Data(contentsOf: plist) == plistData, try Data(contentsOf: reference) == referenceData else {
+            throw RunnerInstallationError.invalid("The installation or service files changed during unload. Registration changes were stopped.")
+        }
+        let finalLogs = context.logReader.readSnapshot(for: current)
+        guard !finalLogs.hasPendingJob, finalLogs.currentJob == nil, !(finalLogs.isManualSession && !finalLogs.sessionExited) else {
+            throw RunnerInstallationError.invalid("New runner activity prevents removing the stopped service configuration.")
+        }
+        let finalService = context.launchdReader.readStatus(for: config.serviceName)
+        guard finalService.querySucceeded, !finalService.isLoaded, !finalService.isRunning else {
+            throw RunnerInstallationError.invalid("The source service changed after unload. Registration changes were stopped.")
+        }
+        try FileManager.default.removeItem(at: plist)
         if FileManager.default.fileExists(atPath: reference.path) { try FileManager.default.removeItem(at: reference) }
     }
 

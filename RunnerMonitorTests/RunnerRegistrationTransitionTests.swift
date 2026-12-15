@@ -85,6 +85,28 @@ struct RunnerRegistrationTransitionTests {
     }
 
     @MainActor
+    @Test("Registration waits for asynchronous bootout and refuses unknown or replacement state", arguments: ["stopping", "unknown", "replacement"])
+    func waitsForVerifiedServiceAbsence(_ mode: String) async throws {
+        let fixture = try RegistrationTransitionFixture()
+        defer { fixture.remove() }
+        fixture.launchd.simulateUnload(mode: mode)
+        let app = try fixture.app()
+        await app.performRefresh()
+        let id = try #require(app.submitRegistrationChange(for: fixture.directory.path, request: fixture.request(name: "renamed-after-unload"), installer: fixture.installer))
+        let result = try await fixture.result(app, id)
+        if mode == "stopping" {
+            #expect(result.succeeded)
+            #expect(await fixture.installer.calls == ["remove", "configure"])
+            #expect(fixture.launchd.unloadQueries >= 3)
+        } else {
+            #expect(!result.succeeded)
+            #expect(await fixture.installer.calls.isEmpty)
+            #expect(app.runners.first?.registration?.agentId == 41)
+            #expect(FileManager.default.fileExists(atPath: fixture.directory.appendingPathComponent(".service").path))
+        }
+    }
+
+    @MainActor
     @Test("An unchanged registration edit preserves the service and remote registration")
     func unchangedRegistration() async throws {
         let fixture = try RegistrationTransitionFixture()
@@ -367,10 +389,24 @@ actor RegistrationTransitionGitHub: GitHubManaging {
 final class RegistrationTransitionLaunchd: LaunchdServiceControlling, @unchecked Sendable {
     private let lock = NSLock()
     private var operations: [String] = []
+    private var unloadMode: String?
+    private var didBootout = false
+    private var queryCount = 0
+    var unloadQueries: Int { lock.withLock { queryCount } }
+    func simulateUnload(mode: String) { lock.withLock { unloadMode = mode } }
     var mutations: [String] { lock.withLock { operations } }
-    func readStatus(for serviceName: String) -> LaunchdServiceSnapshot { .init(serviceName: serviceName, isLoaded: false) }
+    func readStatus(for serviceName: String) -> LaunchdServiceSnapshot {
+        lock.withLock {
+            guard let unloadMode, serviceName.hasSuffix("original-runner") else { return .init(serviceName: serviceName, isLoaded: false) }
+            guard didBootout else { return .init(serviceName: serviceName, isLoaded: true) }
+            queryCount += 1
+            if unloadMode == "unknown" { return .init(serviceName: serviceName, isLoaded: false, querySucceeded: false, errorMessage: "Inspection unavailable") }
+            if unloadMode == "replacement" { return .init(serviceName: serviceName, isLoaded: true, pid: 999, processStartedAt: Date()) }
+            return .init(serviceName: serviceName, isLoaded: queryCount <= 2, stateDescription: queryCount <= 2 ? "stopping" : nil)
+        }
+    }
     func kickstart(serviceName: String, replacingRunningProcess: Bool) throws { lock.withLock { operations.append("kickstart") } }
     func enable(serviceName: String) throws { lock.withLock { operations.append("enable") } }
-    func bootout(serviceName: String) throws { lock.withLock { operations.append("bootout") } }
+    func bootout(serviceName: String) throws { lock.withLock { operations.append("bootout"); didBootout = true } }
     func bootstrap(plistURL: URL) throws { lock.withLock { operations.append("bootstrap") } }
 }
