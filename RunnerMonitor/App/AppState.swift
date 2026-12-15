@@ -21,6 +21,7 @@ public enum SetupPlanScanState: Sendable, Equatable {
 public final class AppState {
     // MARK: - Observable State
 
+    public let github: GitHubManagementState
     public var runners: [Runner] = []
     public var aggregateStatus: AggregateRunnerStatus = .unknown
     public var recentEvents: [RunnerEvent] = []
@@ -179,9 +180,11 @@ public final class AppState {
         autoStartLoop: Bool = true,
         serviceReadinessTimeout: Duration = .seconds(45),
         setupPlanLoader: (@Sendable (URL) async throws -> [RunnerServiceSetupPlanItem])? = nil,
+        githubProvider: any GitHubManaging = GitHubCLIClient(),
         setupBackupRootURL: URL = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/RunnerMonitor/Backups", isDirectory: true)
     ) {
+        self.github = GitHubManagementState(provider: githubProvider)
         self.setupPlanLoader = setupPlanLoader
         self.userDefaults = userDefaults
         self.discovery = discovery

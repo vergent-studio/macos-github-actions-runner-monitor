@@ -92,6 +92,7 @@ public struct RunnerManagementView: View {
                                 Text(appState.runners.isEmpty ? "No local runners discovered. Choose the discovery root in App Settings." : "Select a runner to inspect its installation and service health.")
                                     .foregroundStyle(.secondary)
                             }
+                            GitHubManagementView(state: appState.github, runner: selectedRunner)
                             ServiceSupervisionView(appState: appState)
                         }
                         .padding(24)

@@ -12,9 +12,11 @@
 
 **Runner Monitor** is designed with a strict local-first, least-privilege security posture:
 
-1. **Zero GitHub Credentials**:
-   - Runner Monitor does not request, store, or transmit GitHub Personal Access Tokens (PATs), OAuth tokens, or runner registration tokens.
-   - It makes zero network requests.
+1. **Explicit GitHub Management Authentication**:
+   - Local monitoring reads runner state independently of GitHub authentication. Account and registration management uses authenticated GitHub API requests through GitHub CLI when the management view is opened or refreshed.
+   - Operators choose an account explicitly. Each request resolves that account's existing credential in memory, validates the returned identity, and supplies the credential only to the child request environment. Inherited credential overrides are removed before account lookup.
+   - Connect Account uses the official GitHub CLI browser/device flow. GitHub CLI manages account storage in the system credential store. A fallback to plaintext storage is reported as an authentication issue for the operator to resolve.
+   - Account credentials and short-lived registration or removal credentials are excluded from persisted management state. Output is redacted, and raw tokens are never part of account or target values.
 2. **Read-Only Monitoring Boundary**:
    - Normal monitoring reads only local runner metadata (`.runner`, `.service`, `svc.sh`), `launchd` status (`/bin/launchctl`), and local runner log files (`_diag/Runner_*.log`, `~/Library/Logs/<service>/stdout.log`, `stderr.log`).
    - `.credentials` and `.credentials_rsaparams` are never parsed, logged, or displayed; the app only checks whether `.credentials` exists on disk.

@@ -31,6 +31,12 @@
 		B90100020000000000000001 /* RunnerSupervisionEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = B90200020000000000000001 /* RunnerSupervisionEditor.swift */; };
 		B90100030000000000000001 /* RunnerSupervisionEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B90200030000000000000001 /* RunnerSupervisionEditorView.swift */; };
 		B90100040000000000000001 /* RunnerManagementOperationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B90200040000000000000001 /* RunnerManagementOperationTests.swift */; };
+		A118B1000000000000000000 /* GitHubManagement.swift in Sources */ = {isa = PBXBuildFile; fileRef = A218B1000000000000000000 /* GitHubManagement.swift */; };
+		A118B2000000000000000000 /* GitHubManagementState.swift in Sources */ = {isa = PBXBuildFile; fileRef = A218B2000000000000000000 /* GitHubManagementState.swift */; };
+		A118B3000000000000000000 /* GitHubCLIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A218B3000000000000000000 /* GitHubCLIClient.swift */; };
+		A118B4000000000000000000 /* GitHubManagementView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A218B4000000000000000000 /* GitHubManagementView.swift */; };
+		A118B5000000000000000000 /* GitHubManagementTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A218B5000000000000000000 /* GitHubManagementTests.swift */; };
+		A118B5000000000000000001 /* GitHubSecurityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A218B5000000000000000001 /* GitHubSecurityTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -71,6 +77,12 @@
 		B90200020000000000000001 /* RunnerSupervisionEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Management/RunnerSupervisionEditor.swift"; sourceTree = "<group>"; };
 		B90200030000000000000001 /* RunnerSupervisionEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Views/RunnerSupervisionEditorView.swift"; sourceTree = "<group>"; };
 		B90200040000000000000001 /* RunnerManagementOperationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RunnerManagementOperationTests.swift"; sourceTree = "<group>"; };
+		A218B1000000000000000000 /* GitHubManagement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHubManagement.swift; sourceTree = "<group>"; };
+		A218B2000000000000000000 /* GitHubManagementState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHubManagementState.swift; sourceTree = "<group>"; };
+		A218B3000000000000000000 /* GitHubCLIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHubCLIClient.swift; sourceTree = "<group>"; };
+		A218B4000000000000000000 /* GitHubManagementView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHubManagementView.swift; sourceTree = "<group>"; };
+		A218B5000000000000000000 /* GitHubManagementTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHubManagementTests.swift; sourceTree = "<group>"; };
+		A218B5000000000000000001 /* GitHubSecurityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHubSecurityTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -119,6 +131,7 @@
 		A50000030000000000000001 /* App */ = {
 			isa = PBXGroup;
 			children = (
+				A218B2000000000000000000 /* GitHubManagementState.swift */,
 				A20000010000000000000001 /* RunnerMonitorApp.swift */,
 				A20000020000000000000001 /* AppState.swift */,
 			);
@@ -128,6 +141,7 @@
 		A50000040000000000000001 /* Models */ = {
 			isa = PBXGroup;
 			children = (
+				A218B1000000000000000000 /* GitHubManagement.swift */,
 				A20000030000000000000001 /* RunnerStatus.swift */,
 				A20000040000000000000001 /* Runner.swift */,
 				A20000050000000000000001 /* RunnerEvent.swift */,
@@ -138,6 +152,7 @@
 		A50000050000000000000001 /* Services */ = {
 			isa = PBXGroup;
 			children = (
+				A218B3000000000000000000 /* GitHubCLIClient.swift */,
 				A20000060000000000000001 /* SecretRedactor.swift */,
 				A20000070000000000000001 /* RunnerDiscovery.swift */,
 				A20000080000000000000001 /* LaunchdStatusReader.swift */,
@@ -152,6 +167,7 @@
 		A50000060000000000000001 /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				A218B4000000000000000000 /* GitHubManagementView.swift */,
 				A200000C0000000000000001 /* RunnerRow.swift */,
 				A200000D0000000000000001 /* MenuBarView.swift */,
 				A200000E0000000000000001 /* RunnerDetailView.swift */,
@@ -181,7 +197,9 @@
 		A50000090000000000000001 /* RunnerMonitorTests */ = {
 			isa = PBXGroup;
 			children = (
+				A218B5000000000000000001 /* GitHubSecurityTests.swift */,
 				B90200040000000000000001 /* RunnerManagementOperationTests.swift */,
+				A218B5000000000000000000 /* GitHubManagementTests.swift */,
 				A20000120000000000000001 /* RunnerMonitorTests.swift */,
 			);
 			path = RunnerMonitorTests;
@@ -289,6 +307,10 @@
 				B90100030000000000000001 /* RunnerSupervisionEditorView.swift in Sources */,
 				B90100020000000000000001 /* RunnerSupervisionEditor.swift in Sources */,
 				B90100010000000000000001 /* RunnerManagementOperation.swift in Sources */,
+				A118B4000000000000000000 /* GitHubManagementView.swift in Sources */,
+				A118B3000000000000000000 /* GitHubCLIClient.swift in Sources */,
+				A118B2000000000000000000 /* GitHubManagementState.swift in Sources */,
+				A118B1000000000000000000 /* GitHubManagement.swift in Sources */,
 				A10000010000000000000001 /* RunnerMonitorApp.swift in Sources */,
 				A10000020000000000000001 /* AppState.swift in Sources */,
 				A10000030000000000000001 /* RunnerStatus.swift in Sources */,
@@ -315,7 +337,9 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A118B5000000000000000001 /* GitHubSecurityTests.swift in Sources */,
 				B90100040000000000000001 /* RunnerManagementOperationTests.swift in Sources */,
+				A118B5000000000000000000 /* GitHubManagementTests.swift in Sources */,
 				A10000120000000000000001 /* RunnerMonitorTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
