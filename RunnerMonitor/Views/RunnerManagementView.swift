@@ -44,14 +44,18 @@ public struct RunnerManagementView: View {
     public var body: some View {
         HSplitView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Runner Monitor")
-                    .font(.title2.bold())
-                Picker("Destination", selection: $appState.managementDestination) {
-                    Text("Manage Runners").tag(ManagementDestination.runners)
-                    Text("App Settings").tag(ManagementDestination.settings)
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Runner Monitor")
+                        .font(.title2.bold())
+                    Picker("Destination", selection: $appState.managementDestination) {
+                        Text("Manage Runners").tag(ManagementDestination.runners)
+                        Text("App Settings").tag(ManagementDestination.settings)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 if appState.managementDestination == .runners {
                     List(appState.runners, selection: $appState.selectedManagementRunnerID) { runner in
@@ -63,9 +67,14 @@ public struct RunnerManagementView: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
-                        .padding(.vertical, 7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .tag(runner.id)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 4, bottom: 8, trailing: 4))
+                        .listRowSeparator(.hidden)
                     }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .contentMargins(.horizontal, 0, for: .scrollContent)
                     .accessibilityLabel("Local runners")
                     Button("Add Runner…") { showingInstallation = true }
                     Button("Refresh runner status") { appState.triggerImmediateRefresh() }
@@ -73,11 +82,14 @@ public struct RunnerManagementView: View {
                     Text("Preferences apply across all local runners.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     Spacer()
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .padding(16)
-            .frame(minWidth: 270, idealWidth: 300, maxWidth: 380)
+            .frame(minWidth: 270, idealWidth: 300, maxWidth: 380, maxHeight: .infinity, alignment: .topLeading)
 
             Group {
                 if appState.managementDestination == .settings {
@@ -254,14 +266,21 @@ private func managementPreviewState(settings: Bool = false) -> AppState {
     let defaults = UserDefaults(suiteName: "RunnerMonitor.LayoutPreview")!
     let state = AppState(userDefaults: defaults, autoStartLoop: false, githubProvider: ManagementPreviewGitHub())
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("runner-preview")
-    state.runners = [Runner(id: directory.path, directoryURL: directory, directoryName: "runner-preview", registration: .init(agentId: 101, agentName: "preview-runner", gitHubUrl: "https://github.com/example-org", workFolder: "_work"), status: .stopped, statusExplanation: "The service is stopped.")]
-    state.selectedManagementRunnerID = directory.path
+    state.runners = (1...4).map { index in
+        let path = directory.appendingPathComponent("runner-\(index)")
+        return Runner(id: path.path, directoryURL: path, directoryName: "runner-\(index)", registration: .init(agentId: 100 + index, agentName: "development-runner-\(index)", gitHubUrl: "https://github.com/example-org", workFolder: "_work"), status: .idle, statusExplanation: "Waiting for jobs")
+    }
+    state.selectedManagementRunnerID = state.runners.first?.id
     state.managementDestination = settings ? .settings : .runners
     return state
 }
 
 #Preview("Management — constrained window") {
     RunnerManagementView(appState: managementPreviewState()).frame(width: 760, height: 480)
+}
+
+#Preview("Settings — constrained window") {
+    RunnerManagementView(appState: managementPreviewState(settings: true)).frame(width: 760, height: 480)
 }
 
 #Preview("Settings — larger window") {
