@@ -1,9 +1,15 @@
 import AppKit
 import SwiftUI
 
+enum DashboardTab: String, CaseIterable {
+    case runners = "Runners"
+    case recentActivity = "Recent Activity"
+}
+
 public struct MenuBarView: View {
     @Bindable var appState: AppState
     @Environment(\.openWindow) private var openWindow
+    @State private var dashboardTab: DashboardTab = .runners
     @State private var dragStartHeight: CGFloat?
     @State private var draggedViewportHeight: CGFloat?
     @State private var availableScreenHeight = NSScreen.main?.visibleFrame.height ?? 760
@@ -13,6 +19,11 @@ public struct MenuBarView: View {
 
     public init(appState: AppState) {
         self.appState = appState
+    }
+
+    init(appState: AppState, initialTab: DashboardTab) {
+        self.appState = appState
+        _dashboardTab = State(initialValue: initialTab)
     }
 
     public var body: some View {
@@ -84,9 +95,28 @@ public struct MenuBarView: View {
 
             Divider().background(DashboardChromeMeasurement())
 
-            ScrollView {
-                dashboardBodyContent
+            Picker("Dashboard section", selection: $dashboardTab) {
+                ForEach(DashboardTab.allCases, id: \.self) { tab in
+                    Text(tab.rawValue).tag(tab)
+                }
             }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(DashboardChromeMeasurement())
+
+            ScrollView {
+                Group {
+                    switch dashboardTab {
+                    case .runners: runnersContent
+                    case .recentActivity: recentActivityContent
+                    }
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .id(dashboardTab)
             .frame(height: dashboardLayout.viewportHeight)
 
             Divider().background(DashboardChromeMeasurement())
@@ -202,9 +232,8 @@ public struct MenuBarView: View {
             .help("Drag to resize the dashboard. Double-click to restore Comfort sizing.")
     }
 
-    private var dashboardBodyContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            // Runners Section
+    private var runnersContent: some View {
+        Group {
             if appState.runners.isEmpty {
                 emptyStateView
             } else {
@@ -224,48 +253,45 @@ public struct MenuBarView: View {
                     }
                 }
             }
+        }
+    }
 
-            // Recent Activity Section
-            Divider()
-                .padding(.vertical, 2)
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Recent activity")
-                    .font(.caption.weight(.semibold))
+    private var recentActivityContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if appState.recentEvents.isEmpty {
+                Label("No recent activity", systemImage: "clock")
+                    .font(.subheadline.weight(.medium))
+                Text("Job and service transitions will appear here as they are observed during this session.")
+                    .font(.caption)
                     .foregroundStyle(.secondary)
-
-                if appState.recentEvents.isEmpty {
-                    Text("No lifecycle transitions observed during this session yet.")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                        .padding(.vertical, 4)
-                } else {
-                    ForEach(appState.recentEvents.prefix(6)) { event in
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(Self.timeFormatter.string(from: event.timestamp))
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
-
-                            Image(systemName: event.kind.symbolName)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-
+            } else {
+                ForEach(appState.recentEvents) { event in
+                    HStack(alignment: .top, spacing: 8) {
+                        Text(Self.timeFormatter.string(from: event.timestamp))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        Image(systemName: event.kind.symbolName)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 3) {
                             Text(event.runnerName)
                                 .font(.caption.weight(.medium))
                                 .lineLimit(1)
-
+                                .help(event.runnerName)
                             Text(event.summary)
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                                .lineLimit(1)
-
-                            Spacer()
+                                .lineLimit(2)
+                                .help(event.summary)
                         }
+                        Spacer(minLength: 0)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .combine)
                 }
             }
         }
-        .padding(14)
     }
 
     private var emptyStateView: some View {
