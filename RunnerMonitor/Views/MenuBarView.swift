@@ -4,7 +4,8 @@ import SwiftUI
 public struct MenuBarView: View {
     @Bindable var appState: AppState
     @Environment(\.openWindow) private var openWindow
-    @State private var dashboardContentHeight: CGFloat = 120
+    @State private var dragStartHeight: CGFloat?
+    @State private var draggedViewportHeight: CGFloat?
 
     public init(appState: AppState) {
         self.appState = appState
@@ -73,14 +74,8 @@ public struct MenuBarView: View {
 
             ScrollView {
                 dashboardBodyContent
-                    .background {
-                        GeometryReader { geometry in
-                            Color.clear.preference(key: DashboardHeightKey.self, value: geometry.size.height)
-                        }
-                    }
             }
-            .frame(height: min(max(120, dashboardContentHeight), RunnerWindowSizing.preferredContentHeight))
-            .onPreferenceChange(DashboardHeightKey.self) { dashboardContentHeight = $0 }
+            .frame(height: dashboardLayout.viewportHeight)
 
             Divider()
 
@@ -123,7 +118,68 @@ public struct MenuBarView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
+
+            resizeHandle
         }
+        .onChange(of: appState.dashboardVisibleRunnerCount) { _, _ in
+            dragStartHeight = nil
+            draggedViewportHeight = nil
+        }
+    }
+
+    private var dashboardLayout: DashboardLayout {
+        let screen = NSApp.currentEvent?.window?.screen
+            ?? NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
+            ?? NSScreen.main
+        return DashboardLayout(
+            runnerCount: appState.runners.count,
+            targetCount: appState.dashboardVisibleRunnerCount,
+            availableScreenHeight: screen?.visibleFrame.height ?? 760,
+            manualViewportHeight: draggedViewportHeight ?? appState.dashboardManualViewportHeight
+        )
+    }
+
+    private var resizeHandle: some View {
+        Capsule()
+            .fill(Color.secondary.opacity(0.5))
+            .frame(width: 32, height: 3)
+            .frame(maxWidth: .infinity)
+            .frame(height: 16)
+            .contentShape(Rectangle())
+            .onHover { hovering in
+                if hovering { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { value in
+                        if dragStartHeight == nil { dragStartHeight = dashboardLayout.viewportHeight }
+                        let layout = dashboardLayout
+                        draggedViewportHeight = min(layout.maximumViewportHeight, max(layout.minimumViewportHeight, (dragStartHeight ?? layout.viewportHeight) + value.translation.height))
+                    }
+                    .onEnded { _ in
+                        if let draggedViewportHeight { appState.dashboardManualViewportHeight = Double(draggedViewportHeight) }
+                        dragStartHeight = nil
+                        draggedViewportHeight = nil
+                    }
+            )
+            .onTapGesture(count: 2) {
+                appState.dashboardManualViewportHeight = 0
+                draggedViewportHeight = nil
+                dragStartHeight = nil
+            }
+            .accessibilityElement()
+            .accessibilityLabel("Dashboard height")
+            .accessibilityValue("\(Int(dashboardLayout.viewportHeight)) points")
+            .accessibilityHint("Adjust to resize. Double-click the handle to restore Comfort sizing.")
+            .accessibilityAdjustableAction { direction in
+                let layout = dashboardLayout
+                switch direction {
+                case .increment: appState.dashboardManualViewportHeight = Double(min(layout.maximumViewportHeight, layout.viewportHeight + 36))
+                case .decrement: appState.dashboardManualViewportHeight = Double(max(layout.minimumViewportHeight, layout.viewportHeight - 36))
+                @unknown default: break
+                }
+            }
+            .help("Drag to resize the dashboard. Double-click to restore Comfort sizing.")
     }
 
     private var dashboardBodyContent: some View {
@@ -132,7 +188,7 @@ public struct MenuBarView: View {
             if appState.runners.isEmpty {
                 emptyStateView
             } else {
-                VStack(spacing: 8) {
+                VStack(spacing: DashboardLayout.cardSpacing) {
                     ForEach(appState.runners) { runner in
                         RunnerRow(
                             runner: runner,
@@ -222,9 +278,4 @@ public struct MenuBarView: View {
         formatter.dateFormat = "HH:mm:ss"
         return formatter
     }()
-}
-
-private struct DashboardHeightKey: PreferenceKey {
-    static let defaultValue: CGFloat = 120
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }

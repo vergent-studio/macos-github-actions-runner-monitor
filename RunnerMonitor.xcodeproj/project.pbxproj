@@ -13,6 +13,7 @@
 		A10000010000000000000001 /* RunnerMonitorApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000001 /* RunnerMonitorApp.swift */; };
 		A10000020000000000000001 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000020000000000000001 /* AppState.swift */; };
 		A10000030000000000000001 /* RunnerStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000030000000000000001 /* RunnerStatus.swift */; };
+		DC0F00010000000000000002 /* DashboardLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0F00020000000000000002 /* DashboardLayout.swift */; };
 		A10000040000000000000001 /* Runner.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000040000000000000001 /* Runner.swift */; };
 		A10000050000000000000001 /* RunnerEvent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000050000000000000001 /* RunnerEvent.swift */; };
 		A10000060000000000000001 /* SecretRedactor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000060000000000000001 /* SecretRedactor.swift */; };
@@ -23,11 +24,14 @@
 		A100000B0000000000000001 /* NotificationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200000B0000000000000001 /* NotificationManager.swift */; };
 		A100000C0000000000000001 /* RunnerRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200000C0000000000000001 /* RunnerRow.swift */; };
 		A100000D0000000000000001 /* MenuBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200000D0000000000000001 /* MenuBarView.swift */; };
+		DC0F00010000000000000001 /* DashboardPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0F00020000000000000001 /* DashboardPreviews.swift */; };
 		A100000E0000000000000001 /* RunnerDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200000E0000000000000001 /* RunnerDetailView.swift */; };
 		A100000F0000000000000001 /* LogViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200000F0000000000000001 /* LogViewer.swift */; };
 		A10000100000000000000001 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000100000000000000001 /* SettingsView.swift */; };
 		A10000110000000000000001 /* ServiceSetupManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000110000000000000001 /* ServiceSetupManager.swift */; };
 		A10000120000000000000001 /* RunnerMonitorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000120000000000000001 /* RunnerMonitorTests.swift */; };
+		DC0F00010000000000000004 /* DashboardLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0F00020000000000000004 /* DashboardLayoutTests.swift */; };
+		DC0F00010000000000000003 /* DashboardComfortPreferenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC0F00020000000000000003 /* DashboardComfortPreferenceTests.swift */; };
 		A10000190000000000000001 /* RunnerServiceLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000190000000000000001 /* RunnerServiceLifecycle.swift */; };
 		A100001A0000000000000001 /* RunnerManagementView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A200001A0000000000000001 /* RunnerManagementView.swift */; };
 		B90100010000000000000001 /* RunnerManagementOperation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B90200010000000000000001 /* RunnerManagementOperation.swift */; };
@@ -81,6 +85,7 @@
 		A20000010000000000000001 /* RunnerMonitorApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerMonitorApp.swift; sourceTree = "<group>"; };
 		A20000020000000000000001 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
 		A20000030000000000000001 /* RunnerStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerStatus.swift; sourceTree = "<group>"; };
+		DC0F00020000000000000002 /* DashboardLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardLayout.swift; sourceTree = "<group>"; };
 		A20000040000000000000001 /* Runner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Runner.swift; sourceTree = "<group>"; };
 		A20000050000000000000001 /* RunnerEvent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerEvent.swift; sourceTree = "<group>"; };
 		A20000060000000000000001 /* SecretRedactor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecretRedactor.swift; sourceTree = "<group>"; };
@@ -91,11 +96,14 @@
 		A200000B0000000000000001 /* NotificationManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationManager.swift; sourceTree = "<group>"; };
 		A200000C0000000000000001 /* RunnerRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerRow.swift; sourceTree = "<group>"; };
 		A200000D0000000000000001 /* MenuBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarView.swift; sourceTree = "<group>"; };
+		DC0F00020000000000000001 /* DashboardPreviews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardPreviews.swift; sourceTree = "<group>"; };
 		A200000E0000000000000001 /* RunnerDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerDetailView.swift; sourceTree = "<group>"; };
 		A200000F0000000000000001 /* LogViewer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogViewer.swift; sourceTree = "<group>"; };
 		A20000100000000000000001 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		A20000110000000000000001 /* ServiceSetupManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServiceSetupManager.swift; sourceTree = "<group>"; };
 		A20000120000000000000001 /* RunnerMonitorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerMonitorTests.swift; sourceTree = "<group>"; };
+		DC0F00020000000000000004 /* DashboardLayoutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardLayoutTests.swift; sourceTree = "<group>"; };
+		DC0F00020000000000000003 /* DashboardComfortPreferenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardComfortPreferenceTests.swift; sourceTree = "<group>"; };
 		A20000130000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A20000140000000000000001 /* Runner Monitor.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Runner Monitor.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000150000000000000001 /* RunnerMonitorTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RunnerMonitorTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -205,6 +213,7 @@
 			children = (
 				A218B1000000000000000000 /* GitHubManagement.swift */,
 				A20000030000000000000001 /* RunnerStatus.swift */,
+				DC0F00020000000000000002 /* DashboardLayout.swift */,
 				A20000040000000000000001 /* Runner.swift */,
 				A20000050000000000000001 /* RunnerEvent.swift */,
 			);
@@ -234,6 +243,7 @@
 				A218B4000000000000000000 /* GitHubManagementView.swift */,
 				A200000C0000000000000001 /* RunnerRow.swift */,
 				A200000D0000000000000001 /* MenuBarView.swift */,
+				DC0F00020000000000000001 /* DashboardPreviews.swift */,
 				A200000E0000000000000001 /* RunnerDetailView.swift */,
 				A200000F0000000000000001 /* LogViewer.swift */,
 				A20000100000000000000001 /* SettingsView.swift */,
@@ -276,6 +286,8 @@
 				AB16ACCE0000000000000002 /* Spec16LiveAcceptance.swift */,
 				A2B000040000000000000001 /* RunnerInstallationTests.swift */,
 				A20000120000000000000001 /* RunnerMonitorTests.swift */,
+				DC0F00020000000000000004 /* DashboardLayoutTests.swift */,
+				DC0F00020000000000000003 /* DashboardComfortPreferenceTests.swift */,
 			);
 			path = RunnerMonitorTests;
 			sourceTree = "<group>";
@@ -404,6 +416,7 @@
 				A10000010000000000000001 /* RunnerMonitorApp.swift in Sources */,
 				A10000020000000000000001 /* AppState.swift in Sources */,
 				A10000030000000000000001 /* RunnerStatus.swift in Sources */,
+				DC0F00010000000000000002 /* DashboardLayout.swift in Sources */,
 				A10000040000000000000001 /* Runner.swift in Sources */,
 				A10000050000000000000001 /* RunnerEvent.swift in Sources */,
 				A10000060000000000000001 /* SecretRedactor.swift in Sources */,
@@ -415,6 +428,7 @@
 				A100000B0000000000000001 /* NotificationManager.swift in Sources */,
 				A100000C0000000000000001 /* RunnerRow.swift in Sources */,
 				A100000D0000000000000001 /* MenuBarView.swift in Sources */,
+				DC0F00010000000000000001 /* DashboardPreviews.swift in Sources */,
 				A100000E0000000000000001 /* RunnerDetailView.swift in Sources */,
 				A100000F0000000000000001 /* LogViewer.swift in Sources */,
 				A10000100000000000000001 /* SettingsView.swift in Sources */,
@@ -441,6 +455,8 @@
 				AB16ACCE0000000000000001 /* Spec16LiveAcceptance.swift in Sources */,
 				A1B000040000000000000001 /* RunnerInstallationTests.swift in Sources */,
 				A10000120000000000000001 /* RunnerMonitorTests.swift in Sources */,
+				DC0F00010000000000000004 /* DashboardLayoutTests.swift in Sources */,
+				DC0F00010000000000000003 /* DashboardComfortPreferenceTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
