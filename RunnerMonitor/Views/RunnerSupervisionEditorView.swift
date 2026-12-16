@@ -3,6 +3,7 @@ import SwiftUI
 public struct RunnerSupervisionEditorView: View {
     @Bindable var appState: AppState
     let runner: Runner
+    @State private var draftRunner: Runner
     @State private var settings: RunnerSupervisionSettings
     @State private var showReview = false
     @State private var deferUntilIdle = false
@@ -11,11 +12,14 @@ public struct RunnerSupervisionEditorView: View {
     public init(appState: AppState, runner: Runner) {
         self.appState = appState
         self.runner = runner
+        _draftRunner = State(initialValue: runner)
         _settings = State(initialValue: RunnerSupervisionSettings(runner: runner))
     }
 
     private var operations: [RunnerManagementOperation] {
-        appState.managementOperations.values.filter { $0.plan.runnerID == runner.id }.sorted { $0.id.uuidString < $1.id.uuidString }
+        appState.managementOperations.values
+            .filter { $0.plan.runnerID == runner.id && $0.plan.title == "Update service supervision" }
+            .sorted { $0.plan.createdAt > $1.plan.createdAt }
     }
 
     public var body: some View {
@@ -28,7 +32,7 @@ public struct RunnerSupervisionEditorView: View {
                 HStack {
                     Button("Review changes…") { submissionFailure = nil; showReview = true }
                         .disabled(appState.serviceActionRunnerIDs.contains(runner.id))
-                    Button("Discard changes") { settings = RunnerSupervisionSettings(runner: runner) }
+                    Button("Discard changes") { settings = RunnerSupervisionSettings(runner: runner); deferUntilIdle = false }
                 }
                 if let submissionFailure { Text(submissionFailure).foregroundStyle(.orange) }
                 ForEach(operations) { operation in
@@ -55,6 +59,12 @@ public struct RunnerSupervisionEditorView: View {
             }
             .padding(10)
         }
+        .onAppear {
+            if let draft = appState.managementDrafts.load(SupervisionDraft.self, for: runner) {
+                settings = draft.settings; deferUntilIdle = draft.deferUntilIdle
+            }
+        }
+        .onDisappear { appState.managementDrafts.save(SupervisionDraft(settings: settings, deferUntilIdle: deferUntilIdle), for: draftRunner) }
         .sheet(isPresented: $showReview) {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Review supervision changes").font(.title2.bold())
@@ -73,7 +83,7 @@ public struct RunnerSupervisionEditorView: View {
                 Text("Pending changes last while Runner Monitor is running and can be cancelled before they start.")
                     .font(.caption).foregroundStyle(.secondary)
                 HStack {
-                    Button("Cancel") { showReview = false }
+                    Button("Cancel") { showReview = false }.keyboardShortcut(.cancelAction)
                     Spacer()
                     Button("Apply reviewed changes") {
                         let submitted = appState.submitSupervisionChange(for: runner.id, settings: settings, deferUntilIdle: deferUntilIdle)
@@ -82,8 +92,7 @@ public struct RunnerSupervisionEditorView: View {
                     }.buttonStyle(.borderedProminent)
                 }
             }
-            .padding(24)
-            .frame(width: 540)
+            .runnerManagementSheet(width: 540)
         }
     }
 

@@ -94,10 +94,22 @@ struct RunnerRelocation {
                 return .init(outcome: .skipped, message: refusal.message, completedSteps: completed)
             }
             destination = try Self.destination(destinationURL, for: candidate, root: context.discoveryRootURL, prefix: context.discovery.directoryPrefix)
+            let sourceIdentity = Self.directoryIdentity(source)
             if service.isLoaded {
                 try controller.bootout(serviceName: config.serviceName)
+                try await waitForUnload(service, candidate: candidate, context: context)
                 unloaded = true
             }
+            guard sourceIdentity != nil, Self.directoryIdentity(source) == sourceIdentity,
+                  let current = context.discovery.inspectCandidate(at: source, canonicalRootURL: context.discoveryRootURL),
+                  current.registration == candidate.registration, current.serviceConfig == candidate.serviceConfig,
+                  try Data(contentsOf: plist) == data else { throw error("The installation or service changed during unload. Relocation was stopped.") }
+            for (name, expected) in originals {
+                guard try Data(contentsOf: source.appendingPathComponent(name)) == expected else { throw error("A runner configuration file changed during unload. Relocation was stopped.") }
+            }
+            let stoppedLogs = context.logReader.readSnapshot(for: current)
+            guard !stoppedLogs.hasPendingJob, stoppedLogs.currentJob == nil, !(stoppedLogs.isManualSession && !stoppedLogs.sessionExited) else { throw error("New runner activity prevents relocating the stopped installation.") }
+            destination = try Self.destination(destinationURL, for: current, root: context.discoveryRootURL, prefix: context.discovery.directoryPrefix)
             // moveItem refuses an existing destination. A destination created after validation is retained.
             try FileManager.default.moveItem(at: source, to: destination)
             moved = true
@@ -168,7 +180,15 @@ struct RunnerRelocation {
                     if let refusal = context.lifecycle.refusalIfServiceChanged(since: rollbackService) {
                         throw Self.error(refusal.message)
                     }
-                    if rollbackService.isLoaded { try controller.bootout(serviceName: config.serviceName) }
+                    if rollbackService.isLoaded {
+                        try controller.bootout(serviceName: config.serviceName)
+                        try await waitForUnload(rollbackService, candidate: rollbackCandidate, context: context)
+                    }
+                    guard try Data(contentsOf: plist) == currentPlist else { throw Self.error("The LaunchAgent changed during recovery unload. Retain the destination for inspection.") }
+                    for (name, original) in originals {
+                        let current = try Data(contentsOf: destination.appendingPathComponent(name))
+                        guard current == original || current == writtenFiles[name] else { throw Self.error("Runner configuration changed during recovery unload. Retain the destination for inspection.") }
+                    }
                     guard !FileManager.default.fileExists(atPath: source.path), Self.directoryIdentity(destination) == movedIdentity else {
                         throw Self.error("The source or destination changed while checking recovery. The installation was retained in place.")
                     }
@@ -178,7 +198,16 @@ struct RunnerRelocation {
                     moved = false
                     completed.append("Restored the original installation and configuration")
                 }
-                if unloaded && originallyRunning { try controller.bootstrap(plistURL: plist) }
+                if unloaded && originallyRunning {
+                    let stopped = context.launchdReader.readStatus(for: config.serviceName)
+                    guard stopped.querySucceeded, !stopped.isLoaded, !stopped.isRunning,
+                          let originalPlist, try Data(contentsOf: plist) == originalPlist,
+                          let restored = context.discovery.inspectCandidate(at: source, canonicalRootURL: context.discoveryRootURL),
+                          restored.registration == candidate.registration, restored.serviceConfig == candidate.serviceConfig else { throw Self.error("The original service changed before recovery. Inspect it before restarting.") }
+                    let logs = context.logReader.readSnapshot(for: restored)
+                    guard !logs.hasPendingJob, logs.currentJob == nil, !(logs.isManualSession && !logs.sessionExited) else { throw Self.error("New listener activity prevents restarting the original installation.") }
+                    try controller.bootstrap(plistURL: plist)
+                }
                 return .init(outcome: .failed, message: failure, completedSteps: completed,
                              recoveryInstructions: "The runner remains at its original location. Review the destination and current service state before retrying.")
             } catch {
@@ -186,6 +215,27 @@ struct RunnerRelocation {
                              recoveryInstructions: "Recovery could not complete. Inspect \(source.path), \(destination.path), and the relocation backup before retrying. \(SecretRedactor.redact(error.localizedDescription))",
                              resultingRunnerID: moved && Self.directoryIdentity(destination) == movedIdentity ? destination.path : nil)
             }
+        }
+    }
+
+    private static func waitForUnload(_ observed: LaunchdServiceSnapshot, candidate: DiscoveredRunnerCandidate, context: RunnerManagementContext) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(3))
+        while true {
+            try Task.checkCancellation()
+            let current = context.launchdReader.readStatus(for: observed.serviceName)
+            guard current.querySucceeded else { throw error("Service state became unknown while waiting for unload. Installation files were retained.") }
+            if !current.isLoaded {
+                guard !current.isRunning else { throw error("The service reported contradictory live state during unload.") }
+                return
+            }
+            guard RunnerServiceLifecycle.matchesOriginalProcessWhileUnloading(current, observed: observed) else {
+                throw error("The service changed while unloading. Inspect the replacement before retrying relocation.")
+            }
+            let logs = context.logReader.readSnapshot(for: candidate)
+            guard !logs.hasPendingJob, logs.currentJob == nil, !(logs.isManualSession && !logs.sessionExited) else { throw error("New job or manual activity appeared while unloading. Installation files were retained.") }
+            guard clock.now < deadline else { throw error("The service did not finish unloading within three seconds. Inspect its state before retrying relocation.") }
+            try await Task.sleep(for: .milliseconds(100))
         }
     }
 

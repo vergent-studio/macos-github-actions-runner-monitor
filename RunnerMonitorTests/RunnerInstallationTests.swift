@@ -6,6 +6,38 @@ import Testing
 @Suite("Runner installation")
 struct RunnerInstallationTests {
     @MainActor
+    @Test("Registration with mismatched routing metadata never reports success", arguments: ["custom", "unexpected-default", "missing-default", "group"])
+    func refusesUnverifiedMetadata(mismatch: String) async throws {
+        let fixture = try InstallationFixture()
+        defer { fixture.remove() }
+        let labels: [GitHubRunnerLabel] = mismatch == "custom" ? [.init(id: 1, name: "wrong", type: "custom")] : [.init(id: 1, name: "isolated-installation", type: "custom")] + (mismatch == "unexpected-default" ? [.init(id: 2, name: "self-hosted", type: "read-only")] : [])
+        let github = InstallationGitHubFixture(remoteLabels: labels, selectedGroup: mismatch == "group")
+        let app = try fixture.app(github: github)
+        let original = fixture.request()
+        let config = RunnerRegistrationConfiguration(account: original.configuration.account, target: original.configuration.target, name: original.configuration.name, workDirectory: "_work", labels: ["isolated-installation"], groupName: mismatch == "group" ? "Selected" : nil, includeDefaultLabels: mismatch == "missing-default")
+        let request = RunnerInstallationRequest(directoryURL: original.directoryURL, configuration: config, supervision: original.supervision)
+        let id = try #require(app.submitRunnerInstallation(request, installer: InstallationAdapterFixture()))
+        let result = try await fixture.result(app, id)
+        #expect(!result.succeeded)
+        #expect(app.runners.first?.registration?.agentId == 401)
+        #expect(fixture.launchd.mutations.isEmpty)
+    }
+
+    @MainActor
+    @Test("Reviewed standard labels and explicit group membership are verified")
+    func verifiesStandardLabelsAndGroup() async throws {
+        let fixture = try InstallationFixture()
+        defer { fixture.remove() }
+        let labels: [GitHubRunnerLabel] = [.init(id: 1, name: "isolated-installation", type: "custom"), .init(id: 2, name: "self-hosted", type: "read-only"), .init(id: 3, name: "macOS", type: "read-only"), .init(id: 4, name: "ARM64", type: "read-only")]
+        let github = InstallationGitHubFixture(remoteLabels: labels, selectedGroup: true, groupMember: true)
+        let app = try fixture.app(github: github)
+        let original = fixture.request()
+        let config = RunnerRegistrationConfiguration(account: original.configuration.account, target: original.configuration.target, name: original.configuration.name, workDirectory: "_work", labels: ["isolated-installation"], groupName: "Selected", includeDefaultLabels: true)
+        let id = try #require(app.submitRunnerInstallation(.init(directoryURL: original.directoryURL, configuration: config, supervision: original.supervision, architecture: "arm64"), installer: InstallationAdapterFixture()))
+        #expect((try await fixture.result(app, id)).succeeded)
+    }
+
+    @MainActor
     @Test("Adding a stopped runner uses the selected target package and preserves the reviewed policy")
     func addsStoppedRunner() async throws {
         let fixture = try InstallationFixture()
@@ -290,7 +322,13 @@ private actor InstallationGitHubFixture: GitHubManaging {
     let expired: Bool
     let preexisting: Bool
     let checksum: String
-    init(denied: Bool = false, missingRemote: Bool = false, expired: Bool = false, preexisting: Bool = false, checksum: String = String(repeating: "a", count: 64)) {
+    let remoteLabels: [GitHubRunnerLabel]
+    let selectedGroup: Bool
+    let groupMember: Bool
+    init(remoteLabels: [GitHubRunnerLabel] = [.init(id: 1, name: "isolated-installation", type: "custom")], selectedGroup: Bool = false, groupMember: Bool = false, denied: Bool = false, missingRemote: Bool = false, expired: Bool = false, preexisting: Bool = false, checksum: String = String(repeating: "a", count: 64)) {
+        self.remoteLabels = remoteLabels
+        self.selectedGroup = selectedGroup
+        self.groupMember = groupMember
         self.denied = denied
         self.missingRemote = missingRemote
         self.expired = expired
@@ -302,9 +340,9 @@ private actor InstallationGitHubFixture: GitHubManaging {
     func targets(for account: GitHubAccount) async throws -> [GitHubRunnerTarget] { [.init(scope: .organization, owner: "example-org")] }
     func inventory(for target: GitHubRunnerTarget, account: GitHubAccount) async throws -> GitHubRunnerInventory {
         if denied { throw GitHubManagementError.permission("Runner management permission required.") }
-        return .init(runners: preexisting ? [.init(id: 919, name: "test-runner", status: "offline", busy: false)] : [], groups: [])
+        return .init(runners: preexisting ? [.init(id: 919, name: "test-runner", status: "offline", busy: false)] : [], groups: selectedGroup ? [.init(id: 7, name: "Selected", runnerIDs: groupMember ? [401] : [])] : [])
     }
-    func runner(id: Int, target: GitHubRunnerTarget, account: GitHubAccount) async throws -> GitHubRemoteRunner? { missingRemote ? nil : .init(id: id, name: "test-runner", status: "offline", busy: false) }
+    func runner(id: Int, target: GitHubRunnerTarget, account: GitHubAccount) async throws -> GitHubRemoteRunner? { missingRemote ? nil : .init(id: id, name: "test-runner", status: "offline", busy: false, labels: remoteLabels) }
     func downloads(target: GitHubRunnerTarget, account: GitHubAccount) async throws -> [GitHubRunnerDownload] {
         [.init(os: "osx", architecture: "arm64", downloadURL: URL(string: "https://github.com/actions/runner/releases/download/v2.338.2/actions-runner-osx-arm64-2.338.2.tar.gz")!, sha256Checksum: checksum)]
     }

@@ -52,8 +52,7 @@ struct RunnerRegistrationTransition {
                 guard pendingReceipt.matches(request) else { throw RunnerInstallationError.invalid("A previous registration transition is unfinished. Resume its original reviewed settings or resolve its recorded resources first.") }
                 receipt = pendingReceipt
                 if let registration = candidate.registration, pendingReceipt.destinationMatches(registration) {
-                    let remote = try await provider.runner(id: registration.agentId, target: request.destination.target, account: request.destination.account)
-                    guard remote != nil else { throw RunnerInstallationError.invalid("The retained destination registration is missing on GitHub. Inspect both targets before retrying.") }
+                    try await RunnerRegistrationVerification.verify(registration, configuration: request.destination, provider: provider)
                     steps.append("Resumed the verified destination registration")
                     let activation = try await prepareService(candidate: candidate, settings: request.supervision, original: pendingReceipt, context: context)
                     steps += activation.completedSteps
@@ -142,7 +141,7 @@ struct RunnerRegistrationTransition {
             guard beforeConfiguration.registration == nil, !beforeConfiguration.hasCredentials else { throw RunnerInstallationError.invalid("Registration files appeared before destination configuration. Inspect the retained resources before retrying.") }
             let registration = try await installer.configure(at: directory, configuration: request.destination, token: destinationToken, progress: context.reportProgress)
             destinationRegistered = true
-            guard let remote = try await provider.runner(id: registration.agentId, target: request.destination.target, account: request.destination.account), remote.name == request.destination.name else { throw RunnerInstallationError.invalid("The new registration exists locally but could not be verified on GitHub. Inspect the destination before retrying.") }
+            try await RunnerRegistrationVerification.verify(registration, configuration: request.destination, provider: provider)
             steps.append("Verified destination registration \(registration.agentId)")
             guard let configured = context.discovery.inspectCandidate(at: directory, canonicalRootURL: context.discoveryRootURL), configured.registration?.agentId == registration.agentId, configured.hasCredentials else { throw RunnerInstallationError.invalid("The destination configuration is incomplete. Inspect retained registration files before retrying.") }
             let activation = try await prepareService(candidate: configured, settings: request.supervision, original: original, context: context)
@@ -164,7 +163,8 @@ struct RunnerRegistrationTransition {
                     let recovery = try recoveryCandidate(original, directory: directory, context: context)
                     guard recovery.registration == nil, !recovery.hasCredentials else { throw RunnerInstallationError.invalid("Registration files appeared during compensation. Retain them and inspect local and remote state before retrying.") }
                     let restored = try await installer.configure(at: directory, configuration: original.source, token: token, progress: context.reportProgress)
-                    guard try await provider.runner(id: restored.agentId, target: original.source.target, account: original.source.account) != nil, let restoredCandidate = context.discovery.inspectCandidate(at: directory, canonicalRootURL: context.discoveryRootURL) else { throw RunnerInstallationError.invalid("The compensating source registration could not be verified.") }
+                    try await RunnerRegistrationVerification.verify(restored, configuration: original.source, provider: provider)
+                    guard let restoredCandidate = context.discovery.inspectCandidate(at: directory, canonicalRootURL: context.discoveryRootURL) else { throw RunnerInstallationError.invalid("The compensating source registration could not be rediscovered.") }
                     let restoredService = try await prepareService(candidate: restoredCandidate, settings: original.originalPolicy.settings, original: original, context: context)
                     guard restoredService.succeeded else { throw RunnerInstallationError.invalid(restoredService.message) }
                     try clearReceipts(directory: directory, expected: original)
@@ -253,10 +253,7 @@ struct RunnerRegistrationTransition {
             }
             // The original process may still be exiting. A replacement process or
             // changed service configuration is never treated as successful bootout.
-            guard service.isLoaded, stopped.serviceName == service.serviceName,
-                  stopped.runsCount == service.runsCount, stopped.plistPath == service.plistPath,
-                  stopped.programPath == service.programPath, stopped.workingDirectoryPath == service.workingDirectoryPath,
-                  (!stopped.isRunning && stopped.pid == nil || service.isRunning && stopped.pid == service.pid && stopped.processStartedAt == service.processStartedAt) else {
+            guard RunnerServiceLifecycle.matchesOriginalProcessWhileUnloading(stopped, observed: service) else {
                 throw RunnerInstallationError.invalid("The source service changed while waiting for unload. Inspect the replacement before retrying.")
             }
             let currentLogs = context.logReader.readSnapshot(for: candidate)

@@ -3,6 +3,7 @@ import SwiftUI
 public struct RunnerRelocationView: View {
     @Bindable var appState: AppState
     let runner: Runner
+    @State private var draftRunner: Runner
     @State private var destination = ""
     @State private var showReview = false
     @State private var deferUntilIdle = false
@@ -11,6 +12,7 @@ public struct RunnerRelocationView: View {
     public init(appState: AppState, runner: Runner) {
         self.appState = appState
         self.runner = runner
+        _draftRunner = State(initialValue: runner)
     }
 
     private var operations: [RunnerManagementOperation] {
@@ -33,6 +35,8 @@ public struct RunnerRelocationView: View {
                     showReview = true
                 }
                 .disabled(appState.serviceActionRunnerIDs.contains(runner.id))
+                Button("Discard changes") { destination = ""; deferUntilIdle = false; validationMessage = nil }
+                    .disabled(appState.serviceActionRunnerIDs.contains(runner.id))
                 if let validationMessage { Text(validationMessage).foregroundStyle(.orange) }
                 ForEach(operations) { operation in
                     VStack(alignment: .leading, spacing: 5) {
@@ -56,6 +60,12 @@ public struct RunnerRelocationView: View {
                 }
             }.padding(10)
         }
+        .onAppear {
+            if let draft = appState.managementDrafts.load(RelocationDraft.self, for: runner) {
+                destination = draft.destination; deferUntilIdle = draft.deferUntilIdle
+            }
+        }
+        .onDisappear { appState.managementDrafts.save(RelocationDraft(destination: destination, deferUntilIdle: deferUntilIdle), for: draftRunner) }
         .sheet(isPresented: $showReview) {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Review runner relocation").font(.title2.bold())
@@ -79,8 +89,7 @@ public struct RunnerRelocationView: View {
                     }.buttonStyle(.borderedProminent)
                 }
             }
-            .padding(24)
-            .frame(width: 560)
+            .runnerManagementSheet(width: 560)
         }
     }
 

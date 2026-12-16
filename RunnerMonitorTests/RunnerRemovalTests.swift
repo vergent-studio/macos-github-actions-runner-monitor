@@ -26,6 +26,27 @@ struct RunnerRemovalTests {
     }
 
     @MainActor
+    @Test("Removal waits for a verified unload and retains resources on unknown or replacement state", arguments: ["delayed", "unknown", "replacement", "missing-start"])
+    func waitsForUnload(mode: String) async throws {
+        let fixture = try RemovalFixture()
+        defer { fixture.cleanup() }
+        fixture.launchd.stopMode = mode
+        if mode == "missing-start" {
+            let stamp = ISO8601DateFormatter().string(from: fixture.launchd.exitStart).replacingOccurrences(of: "T", with: " ")
+            try "[\(stamp) INFO CommandLineParser] Adding Command: run\n[\(stamp) INFO Terminal] WRITE LINE: Listening for Jobs\n".write(to: fixture.directory.appendingPathComponent("_diag/Runner_exiting.log"), atomically: true, encoding: .utf8)
+        }
+        let app = fixture.app()
+        await app.performRefresh()
+        let id = try #require(app.submitRunnerRemoval(for: fixture.directory.path, request: .init(account: fixture.account, removeRegistration: true, uninstallService: true, deleteInstallation: true, deleteWorkFiles: true)))
+        await wait(app, id)
+        guard case .completed(let result) = app.managementOperations[id]?.state else { Issue.record("No result"); return }
+        #expect(result.succeeded == (mode == "delayed" || mode == "missing-start"))
+        #expect(FileManager.default.fileExists(atPath: fixture.plist.path) == (mode != "delayed" && mode != "missing-start"))
+        #expect(FileManager.default.fileExists(atPath: fixture.directory.path) == (mode != "delayed" && mode != "missing-start"))
+        #expect(await fixture.github.removedIDs == (mode == "delayed" || mode == "missing-start" ? [42] : []))
+    }
+
+    @MainActor
     @Test("Deleting an installation retains unselected work files at the reviewed destination")
     func retainWork() async throws {
         let fixture = try RemovalFixture()
@@ -183,13 +204,26 @@ struct RunnerRemovalTests {
 private final class RemovalLaunchd: LaunchdServiceControlling, @unchecked Sendable {
     private let lock = NSLock()
     private var loaded = true
+    let exitStart = Date().addingTimeInterval(-30)
+    var stopMode = "immediate"
+    private var stoppingReads = 0
+    private var stopRequested = false
     func readStatus(for serviceName: String) -> LaunchdServiceSnapshot {
-        lock.withLock { .init(serviceName: serviceName, isLoaded: loaded) }
+        lock.withLock {
+            if stopRequested {
+                if stopMode == "unknown" { return .init(serviceName: serviceName, isLoaded: false, querySucceeded: false) }
+                if stopMode == "replacement" { return .init(serviceName: serviceName, isLoaded: true, pid: 9991) }
+                if stopMode == "missing-start", stoppingReads < 2 { stoppingReads += 1; return .init(serviceName: serviceName, isLoaded: true, pid: 1234, processStartedAt: nil) }
+                if stopMode == "delayed", stoppingReads < 2 { stoppingReads += 1; return .init(serviceName: serviceName, isLoaded: true) }
+            }
+            if !stopRequested, stopMode == "missing-start" { return .init(serviceName: serviceName, isLoaded: true, pid: 1234, processStartedAt: exitStart) }
+            return .init(serviceName: serviceName, isLoaded: loaded)
+        }
     }
     func enable(serviceName: String) throws {}
     func kickstart(serviceName: String, replacingRunningProcess: Bool) throws {}
     func bootstrap(plistURL: URL) throws {}
-    func bootout(serviceName: String) throws { lock.withLock { loaded = false } }
+    func bootout(serviceName: String) throws { lock.withLock { loaded = false; stopRequested = true } }
 }
 
 private actor RemovalGitHub: GitHubManaging {

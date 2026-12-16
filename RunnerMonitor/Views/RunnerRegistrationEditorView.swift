@@ -3,6 +3,7 @@ import SwiftUI
 public struct RunnerRegistrationEditorView: View {
     @Bindable var appState: AppState
     let runner: Runner
+    @State private var draftRunner: Runner
     @State private var name = ""
     @State private var workDirectory = ""
     @State private var accountID = ""
@@ -19,6 +20,7 @@ public struct RunnerRegistrationEditorView: View {
     public init(appState: AppState, runner: Runner) {
         self.appState = appState
         self.runner = runner
+        _draftRunner = State(initialValue: runner)
     }
 
     private var accounts: [GitHubAccount] {
@@ -41,12 +43,20 @@ public struct RunnerRegistrationEditorView: View {
         GroupBox("Runner name and work directory") {
             VStack(alignment: .leading, spacing: 12) {
                 if runner.registration != nil {
-                    Picker("Manage this registration with", selection: $accountID) {
+                    Picker("Management account", selection: $accountID) {
                         Text("Choose a connected account").tag("")
                         ForEach(accounts) { Text("\($0.login) · \($0.host)").tag($0.id) }
                     }
-                    TextField("Runner name", text: $name).textFieldStyle(.roundedBorder).disabled(recoveryRequest != nil)
-                    TextField("Work directory", text: $workDirectory).textFieldStyle(.roundedBorder).disabled(recoveryRequest != nil)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Runner name").font(.callout)
+                        TextField("Runner name", text: $name)
+                            .labelsHidden().textFieldStyle(.roundedBorder).disabled(recoveryRequest != nil)
+                    }
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Work directory").font(.callout)
+                        TextField("Work directory", text: $workDirectory)
+                            .labelsHidden().textFieldStyle(.roundedBorder).disabled(recoveryRequest != nil)
+                    }
                     Text("Use a dedicated work directory. A relative path is resolved inside this runner installation. Existing work files stay at their original path.")
                         .font(.caption).foregroundStyle(.secondary)
                     HStack {
@@ -94,11 +104,17 @@ public struct RunnerRegistrationEditorView: View {
             .padding(10)
         }
         .task(id: runner.id) {
-            populate()
+            if let draft = appState.managementDrafts.load(RegistrationDraft.self, for: runner) {
+                name = draft.name; workDirectory = draft.workDirectory; accountID = draft.accountID
+                deferUntilIdle = draft.deferUntilIdle; submittedRequest = draft.submittedRequest; submittedOperationID = draft.submittedOperationID
+            } else { populate() }
             if appState.github.accounts.isEmpty { await appState.github.refreshAccounts() }
             if accountID.isEmpty { accountID = accounts.first?.id ?? "" }
             do { recoveryRequest = try await appState.retainedRegistrationChange(for: runner.id) }
             catch { self.error = error.localizedDescription }
+        }
+        .onDisappear {
+            appState.managementDrafts.save(RegistrationDraft(name: name, workDirectory: workDirectory, accountID: accountID, deferUntilIdle: deferUntilIdle, submittedRequest: submittedRequest, submittedOperationID: submittedOperationID), for: draftRunner)
         }
         .onChange(of: submittedState) { _, state in
             guard case .completed(let result) = state else { return }
@@ -150,7 +166,7 @@ public struct RunnerRegistrationEditorView: View {
                     Text("Local activity, GitHub access, name collisions, and registration identity are checked again before interruption. Recovery details appear in operation history if a step fails.")
                         .font(.caption).foregroundStyle(.secondary)
                     HStack {
-                        Button("Cancel") { self.review = nil }
+                        Button("Cancel") { self.review = nil }.keyboardShortcut(.cancelAction)
                         Spacer()
                         Button("Apply reviewed changes") {
                             submit(review)
@@ -160,8 +176,7 @@ public struct RunnerRegistrationEditorView: View {
                         .disabled(changesWorkDirectory && !keepOriginalWorkFiles)
                     }
                 }
-                .padding(24)
-                .frame(width: 600)
+                .runnerManagementSheet(width: 600)
             }
         }
     }
@@ -177,6 +192,7 @@ public struct RunnerRegistrationEditorView: View {
     }
 
     private func populate() {
+        draftRunner = runner
         name = runner.registration?.agentName ?? ""
         workDirectory = runner.registration?.workFolder ?? "_work"
         error = nil

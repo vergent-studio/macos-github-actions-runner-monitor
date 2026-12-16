@@ -119,6 +119,17 @@ struct RunnerServiceLifecycle: Sendable {
         return false
     }
 
+    /// Only permits polling while an original service drains after successful bootout.
+    /// libproc can lose start metadata for an exiting PID before launchd drops the service.
+    /// Callers must still require authoritative absence before mutating files or restarting.
+    static func matchesOriginalProcessWhileUnloading(_ current: LaunchdServiceSnapshot, observed: LaunchdServiceSnapshot) -> Bool {
+        observed.isLoaded && current.serviceName == observed.serviceName && current.runsCount == observed.runsCount &&
+        current.plistPath == observed.plistPath && current.programPath == observed.programPath &&
+        current.workingDirectoryPath == observed.workingDirectoryPath &&
+        (!current.isRunning && current.pid == nil || observed.isRunning && (observed.pid.map { $0 > 0 } ?? false) && current.pid == observed.pid &&
+            (current.processStartedAt == observed.processStartedAt || current.processStartedAt == nil))
+    }
+
     func refusalIfServiceChanged(since observed: LaunchdServiceSnapshot) -> RunnerServiceActionResult? {
         let current = launchdReader.readStatus(for: observed.serviceName)
         guard current.querySucceeded, current.isLoaded == observed.isLoaded, current.isRunning == observed.isRunning,
