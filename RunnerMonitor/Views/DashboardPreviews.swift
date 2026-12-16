@@ -28,4 +28,22 @@ private func dashboardPreviewState(count: Int, mixed: Bool = false) -> AppState 
         .frame(width: 392)
         .padding(14)
 }
+
+@MainActor
+private func recentActivityPreviewState() -> AppState {
+    let app = dashboardPreviewState(count: 4)
+    app.recentEvents = (0..<12).map { index -> RunnerEvent in
+        let completed = index.isMultiple(of: 2)
+        return RunnerEvent(timestamp: Date().addingTimeInterval(Double(-index * 30)), runnerId: "preview-\(index % 4)", runnerName: "development-runner-\(index % 4 + 1)", kind: completed ? .jobCompleted : .jobStarted, summary: completed ? "Job completed: build and validate" : "Job started: integration checks")
+    }
+    return app
+}
+
+#Preview("Dashboard — recent activity") {
+    MenuBarView(appState: recentActivityPreviewState(), initialTab: .recentActivity)
+}
+
+#Preview("Dashboard — empty recent activity") {
+    MenuBarView(appState: dashboardPreviewState(count: 4), initialTab: .recentActivity)
+}
 #endif
