@@ -10,6 +10,7 @@ public struct MenuBarView: View {
     @Bindable var appState: AppState
     @Environment(\.openWindow) private var openWindow
     @State private var dashboardTab: DashboardTab = .runners
+    @State private var windowPresentation = ManagementWindowPresentation()
     @State private var dragStartHeight: CGFloat?
     @State private var draggedViewportHeight: CGFloat?
     @State private var availableScreenHeight = NSScreen.main?.visibleFrame.height ?? 760
@@ -43,7 +44,7 @@ public struct MenuBarView: View {
         .frame(width: 420)
         .frame(maxHeight: max(0, availableScreenHeight - windowChromeHeight))
         .background {
-            DashboardWindowObserver { height, chrome in
+            DashboardWindowObserver(onWindowChange: { windowPresentation.popupWindow = $0 }) { height, chrome in
                 if availableScreenHeight != height { availableScreenHeight = height }
                 if windowChromeHeight != chrome { windowChromeHeight = chrome }
             }.frame(width: 0, height: 0)
@@ -315,8 +316,9 @@ public struct MenuBarView: View {
 
     private func showManagement(_ destination: ManagementDestination, runnerID: String? = nil) {
         appState.showManagement(destination, runnerID: runnerID)
-        openWindow(id: RunnerManagementView.windowID)
-        NSApplication.shared.activate(ignoringOtherApps: true)
+        windowPresentation.open {
+            openWindow(id: RunnerManagementView.windowID)
+        }
     }
 
     private static let timeFormatter: DateFormatter = {
@@ -328,14 +330,17 @@ public struct MenuBarView: View {
 
 /// Tracks the host window instead of whichever display currently contains the mouse.
 private struct DashboardWindowObserver: NSViewRepresentable {
+    let onWindowChange: @MainActor (NSWindow?) -> Void
     let onChange: @MainActor (CGFloat, CGFloat) -> Void
     func makeNSView(context: Context) -> DashboardScreenView {
         let view = DashboardScreenView()
         view.onChange = onChange
+        view.onWindowChange = onWindowChange
         return view
     }
     func updateNSView(_ view: DashboardScreenView, context: Context) {
         view.onChange = onChange
+        view.onWindowChange = onWindowChange
         view.publishHeight()
     }
     static func dismantleNSView(_ view: DashboardScreenView, coordinator: ()) {
@@ -344,10 +349,12 @@ private struct DashboardWindowObserver: NSViewRepresentable {
 }
 
 private final class DashboardScreenView: NSView {
+    var onWindowChange: (@MainActor (NSWindow?) -> Void)?
     var onChange: (@MainActor (CGFloat, CGFloat) -> Void)?
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         stopObserving()
+        onWindowChange?(window)
         guard let window else { return }
         NotificationCenter.default.addObserver(self, selector: #selector(screenChanged), name: NSWindow.didChangeScreenNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(screenChanged), name: NSWindow.didResizeNotification, object: window)
@@ -385,5 +392,19 @@ private struct DashboardChromeMeasurement: View {
         GeometryReader { geometry in
             Color.clear.preference(key: DashboardChromeHeightKey.self, value: geometry.size.height)
         }
+    }
+}
+
+/// Presents configuration from the specific menu-bar popup that initiated the action.
+@MainActor
+final class ManagementWindowPresentation {
+    weak var popupWindow: NSWindow?
+
+    func open(_ openWindow: () -> Void) {
+        // MenuBarExtra uses a higher window level than ordinary configuration windows.
+        // Dismiss only the originating popup before SwiftUI creates or focuses the window.
+        popupWindow?.orderOut(nil)
+        openWindow()
+        NSApplication.shared.activate(ignoringOtherApps: true)
     }
 }
