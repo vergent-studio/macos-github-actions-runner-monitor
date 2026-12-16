@@ -20,7 +20,8 @@ extension AppState {
         guard let runner = runners.first(where: { $0.id == runnerID }) else { return nil }
         let plan = RunnerManagementPlan(title: title, runner: runner, discoveryRootURL: URL(fileURLWithPath: (discoveryRootPath as NSString).expandingTildeInPath))
         let provider = github.provider
-        return submitManagementOperation(plan, deferUntilIdle: deferUntilIdle) { context in
+        return submitManagementOperation(plan, deferUntilIdle: deferUntilIdle,
+            shouldBeRunningAfterSuccess: request.supervision.shouldBeRunning) { context in
             await RunnerRegistrationTransition.apply(request, context: context, provider: provider, installer: installer)
         }
     }

@@ -2,8 +2,8 @@ import Foundation
 
 /// Action proposed for a single runner during service supervision setup.
 public enum ServiceSetupActionKind: String, Codable, Sendable, Equatable {
-    /// Service is already properly configured with KeepAlive, RunAtLoad, and ThrottleInterval; no changes needed.
-    case none = "Already configured (no changes required)"
+    /// The saved supervision policy is configured; runtime health is reported separately.
+    case none = "Supervision policy configured"
     /// Runner is registered, but LaunchAgent service is not installed yet.
     case installAndConfigure = "Install LaunchAgent and configure automatic recovery"
     /// LaunchAgent plist exists, but is missing KeepAlive/ThrottleInterval or needs repair.
@@ -253,7 +253,8 @@ public struct ServiceSetupManager: Sendable {
         in rootURL: URL,
         backupRootURL: URL,
         startServices: Bool,
-        lifecycle: RunnerServiceLifecycle
+        lifecycle: RunnerServiceLifecycle,
+        automatic: Bool = false
     ) async -> RunnerServiceSetupResult {
         guard item.action != .skipNotConfigured else {
             return .activation(.skipped(item.explanation))
@@ -275,8 +276,18 @@ public struct ServiceSetupManager: Sendable {
                 return .activation(.failed("LaunchAgent controls are unavailable."))
             }
             let disabled = try controller.isDisabled(serviceName: item.serviceName)
+            if automatic {
+                let fresh = launchdReader.readStatus(for: item.serviceName)
+                guard fresh.querySucceeded, !fresh.isRunning, !disabled,
+                      !Self.plistIsDisabled(item.targetPlistURL) else {
+                    return .activation(.skipped("Service state changed. Automatic recovery deferred."))
+                }
+            }
             if item.action != .none {
                 let before = launchdReader.readStatus(for: item.serviceName)
+                if automatic && (!before.querySucceeded || before.isRunning) {
+                    return .activation(.skipped("Service started before automatic configuration. No changes applied."))
+                }
                 let logs = logReader.readSnapshot(for: candidate)
                 if let refusal = refusalToChange(item, service: before, logs: logs, lifecycle: lifecycle) {
                     return .activation(refusal)
@@ -293,6 +304,9 @@ public struct ServiceSetupManager: Sendable {
                     throw Self.setupError("The prepared LaunchAgent failed validation. Inspect the setup plan again.")
                 }
                 let latest = launchdReader.readStatus(for: item.serviceName)
+                if automatic && (!latest.querySucceeded || latest.isRunning) {
+                    return .activation(.skipped("Service is running or its state changed. Automatic recovery deferred."))
+                }
                 if item.action == .none && latest.isLoaded {
                     if let refusal = refusalToUseService(item, service: latest) {
                         return .activation(refusal)
@@ -303,7 +317,7 @@ public struct ServiceSetupManager: Sendable {
                     if latest.isRunning {
                         return disabled ? .configured : .alreadyConfigured
                     }
-                    return .activation(await lifecycle.restart(candidate: prepared))
+                    return .activation(await lifecycle.restart(candidate: prepared, onlyIfStopped: automatic))
                 }
 
                 let attempt = lifecycle.captureAttempt(for: prepared, service: latest)
@@ -312,11 +326,13 @@ public struct ServiceSetupManager: Sendable {
                     if let backup { try rollback(using: backup) }
                     return .activation(refusal)
                 }
-                if latest.isLoaded {
+                if latest.isLoaded || automatic {
                     if let refusal = lifecycle.refusalIfServiceChanged(since: latest) {
                         if let backup { try rollback(using: backup) }
                         return .activation(refusal)
                     }
+                }
+                if latest.isLoaded {
                     try controller.bootout(serviceName: item.serviceName)
                     didBootout = true
                 }
@@ -346,6 +362,37 @@ public struct ServiceSetupManager: Sendable {
                 }
                 throw error
             }
+        } catch {
+            return .activation(.failed(SecretRedactor.redact(error.localizedDescription)))
+        }
+    }
+
+    /// Automatic recovery never interrupts a running service or overrides a disabled one.
+    func recoverAutomatically(
+        _ item: RunnerServiceSetupPlanItem, expectedRegistration: RunnerRegistration?,
+        in rootURL: URL, backupRootURL: URL, lifecycle: RunnerServiceLifecycle
+    ) async -> RunnerServiceSetupResult {
+        guard let candidate = discovery.inspectCandidate(at: item.runnerDirectoryURL,
+                canonicalRootURL: rootURL.standardizedFileURL.resolvingSymlinksInPath()),
+              candidate.registration == expectedRegistration,
+              candidate.registration != nil, candidate.hasValidBinaries, candidate.hasCredentials,
+              !candidate.escapedRootBoundary,
+              let controller = launchdReader as? any LaunchdServiceControlling else {
+            return .activation(.needsSetup("The runner installation changed or is incomplete. Review Maintenance."))
+        }
+        do {
+            let status = launchdReader.readStatus(for: item.serviceName)
+            guard status.querySucceeded, !status.isRunning else {
+                return .activation(.skipped("Service is running or its state cannot be verified."))
+            }
+            if try controller.isDisabled(serviceName: item.serviceName) {
+                return .activation(.needsSetup("Automatic recovery respects this disabled service. Enable it explicitly in Maintenance."))
+            }
+            if Self.plistIsDisabled(item.targetPlistURL) {
+                return .activation(.needsSetup("Automatic recovery respects Disabled in this LaunchAgent. Review Maintenance."))
+            }
+            return await applySetup(for: item, in: rootURL, backupRootURL: backupRootURL,
+                                    startServices: true, lifecycle: lifecycle, automatic: true)
         } catch {
             return .activation(.failed(SecretRedactor.redact(error.localizedDescription)))
         }

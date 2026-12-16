@@ -36,14 +36,14 @@ struct RunnerServiceLifecycle: Sendable {
     let logReader: RunnerLogReader
     let readinessTimeout: Duration
 
-    func restart(candidate: DiscoveredRunnerCandidate) async -> RunnerServiceActionResult {
+    func restart(candidate: DiscoveredRunnerCandidate, onlyIfStopped: Bool = false) async -> RunnerServiceActionResult {
         guard candidate.registration != nil, candidate.configurationErrors.isEmpty,
               candidate.hasValidBinaries, candidate.hasCredentials else {
             return .needsSetup(candidate.configurationErrors.first ?? "The runner installation is incomplete.")
         }
         guard let config = candidate.serviceConfig,
               let plist = validatedPlist(for: candidate, config: config) else {
-            return .needsSetup("Install or repair this runner's LaunchAgent in Settings.")
+            return .needsSetup("Install or repair this runner's LaunchAgent in Maintenance.")
         }
         guard let controller = launchdReader as? any LaunchdServiceControlling else {
             return .failed("LaunchAgent controls are unavailable.")
@@ -51,15 +51,18 @@ struct RunnerServiceLifecycle: Sendable {
 
         do {
             if try controller.isDisabled(serviceName: config.serviceName) {
-                return .needsSetup("Enable this runner's LaunchAgent in Settings.")
+                return .needsSetup("Enable this runner's LaunchAgent in Maintenance.")
             }
 
             let service = launchdReader.readStatus(for: config.serviceName)
             guard service.querySucceeded else {
                 return .skipped("Unable to determine the LaunchAgent state. \(service.errorMessage ?? "")")
             }
+            if onlyIfStopped && service.isRunning {
+                return .skipped("Service started before automatic recovery. No restart performed.")
+            }
             guard service.isLoaded else {
-                return .needsSetup("Load this runner's LaunchAgent through supervision setup in Settings.")
+                return .needsSetup("Load this runner's LaunchAgent through supervision setup in Maintenance.")
             }
             if service.plistPath.map({ URL(fileURLWithPath: $0).standardizedFileURL.resolvingSymlinksInPath() != plist }) == true ||
                 Self.loadedProgramDiffers(service, from: candidate.directoryURL) {
@@ -70,7 +73,7 @@ struct RunnerServiceLifecycle: Sendable {
             if let refusal = refusalToInterrupt(service: service, logs: attempt.previousLogs) {
                 return refusal
             }
-            if service.isRunning, let refusal = refusalIfServiceChanged(since: service) {
+            if service.isRunning || onlyIfStopped, let refusal = refusalIfServiceChanged(since: service) {
                 return refusal
             }
             return try await activate(candidate: candidate, attempt: attempt) {

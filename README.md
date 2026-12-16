@@ -154,7 +154,7 @@ Choose **Restart** on a runner row to start its loaded, stopped LaunchAgent or r
 
 Activity is checked again as each runner's turn arrives. Busy runners and runners whose activity cannot be established safely are skipped with a reason. A runner reserved by another service action is also skipped. **Refresh** updates the displayed status and logs.
 
-A recovered result requires a live replacement service and readiness from its fresh listener session. A job can begin immediately after readiness. Failures and bounded readiness timeouts include an explanation. If GitHub rejects the runner registration, reconfigure that runner with GitHub before retrying. If the LaunchAgent requires installation, enabling, or repair, use **Manage Runners → Maintenance** to reach **Service Supervision Setup**.
+A recovered result requires a live replacement service and readiness from its fresh listener session. A job can begin immediately after readiness. Failures and bounded readiness timeouts include an explanation. If GitHub rejects the runner registration, reconfigure that runner with GitHub before retrying. If the LaunchAgent requires installation, enabling, or repair, use **Manage Runners → Maintenance** to reach **Service Health & Recovery**.
 
 Busy runner rows show the current repository and PR when their local listener and Worker job IDs match. The registration scope appears separately. Job names and elapsed time remain available when diagnostics omit repository or PR context.
 
@@ -164,7 +164,15 @@ Busy runner rows show the current repository and PR when their local listener an
 
 Runner Monitor relies on macOS `launchd` (via the official GitHub Actions runner LaunchAgent in `~/Library/LaunchAgents/`) as the supervisor for runner processes. Once configured, automatic recovery works while Runner Monitor is closed.
 
-A runner missing automatic supervision links to management. Under **App Settings → Notifications**, **Notify when a runner service restarts** controls restart notifications. Enable automatic recovery through **Service Supervision Setup**.
+Both the dashboard and management panel show the same live runner status. A configured supervision policy describes the saved LaunchAgent file; it does not mean that the listener is running.
+
+While the app is open, a separate recovery coordinator checks stopped runners every 15 seconds. It can install missing supervision, repair a policy, load an unloaded LaunchAgent, or start a stopped service. Recovery skips running services and respects disabled LaunchAgents, per-runner pauses, and the global pause. Attempts back off for 60 then 120 seconds and stop after three failures with guidance in Maintenance. Starting a listener must produce fresh readiness evidence to count as recovered. Incomplete installations and registration failures still need user attention.
+
+Select a runner and open **Maintenance → Service Health & Recovery** for runner-only checks and **Repair & Start This Runner…**. Choose **Fleet Maintenance** in the sidebar for **Check All Services**, **Repair & Start All…**, and the global automatic recovery switch. Each runner has its own recovery switch. Reviewed choices to keep a runner stopped—including installation, registration changes, relocation, and supervision edits—pause its automatic recovery across app restarts; resuming recovery or successfully repairing/starting it clears the pause.
+
+Pause recovery before stopping a service outside Runner Monitor; the app cannot distinguish an external unload from a lost LaunchAgent.
+
+A runner missing automatic supervision links directly to its Maintenance tab. Under **App Settings → Notifications**, **Notify when a runner service restarts** controls restart notifications. Automatic recovery is enabled by default; pause or resume it through **Service Health & Recovery**.
 
 ### Installing and Supervising a Runner Service
 
@@ -175,8 +183,8 @@ For each registered runner directory (e.g. `~/actions-runners/runner-1`):
    cd ~/actions-runners/runner-1
    ./svc.sh install
    ```
-2. Open **Manage Runners → Maintenance → Service Supervision Setup**. The setup plan refreshes automatically; **Refresh Setup Plan** repeats the inspection with visible progress and a completion time.
-3. Choose **Configure & Start LaunchAgents…**, then confirm **Apply & Start Services**. Setup backs up existing files, applies `RunAtLoad = true`, `KeepAlive = true`, and `ThrottleInterval = 30`, and activates the configuration in launchd. It can recover services already loaded but stopped.
+2. Open **Manage Runners**, select the runner, then choose **Maintenance → Service Health & Recovery**. **Check This Service** refreshes live status and the saved supervision policy with visible progress and a completion time.
+3. Choose **Repair & Start This Runner…** and confirm. Setup backs up changed files, applies `RunAtLoad = true`, `KeepAlive = true`, and `ThrottleInterval = 30` where supervision is missing, and activates the configuration in launchd. Existing valid policies are preserved. It can recover loaded but stopped services. For all runners, use the separate **Fleet Maintenance** view.
 4. Review the result for each runner. Reloads skip busy or indeterminate runners. Other targets continue after a skip or failure.
 
 ### Uninstalling / Rolling Back Supervision

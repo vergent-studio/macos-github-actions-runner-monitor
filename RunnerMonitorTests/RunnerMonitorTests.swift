@@ -1305,6 +1305,160 @@ struct RunnerMonitorTests {
         #expect(snap2.currentJob == nil)
     }
 
+    @Test("Selected-runner maintenance changes only that runner; fleet maintenance includes both")
+    @MainActor
+    func maintenanceScopesMutations() async throws {
+        let temp = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let first = try restartFixture(in: temp)
+        let second = try createRunnerFixture(in: temp, dirName: "runner-2", agentName: "second",
+            launchAgentsURL: first.launchAgents, logsRootURL: temp.appendingPathComponent("Logs"))
+        try Self.removeSupervisionPolicy(from: first.plistURL)
+        let secondBefore = try Self.removeSupervisionPolicy(from: second.plistURL)
+        let launchd = LifecycleLaunchdMock(snapshots: [:])
+        let app = try serviceActionApp(in: temp, launchAgents: first.launchAgents, launchd: launchd)
+        await app.performRefresh()
+        app.isFleetMaintenanceSelected = true
+        app.showManagement(.runners, runnerID: first.runnerDir.path)
+        #expect(app.managementSection == .maintenance)
+        #expect(!app.isFleetMaintenanceSelected)
+        await app.applyServiceSupervisionSetup(for: first.runnerDir.path, startServices: false)
+        #expect(app.setupActionResults.keys.sorted() == [first.runnerDir.path])
+        #expect(try Data(contentsOf: second.plistURL) == secondBefore)
+        #expect(app.runners.first { $0.id == first.runnerDir.path }?.serviceConfig?.hasAutomaticSupervision == true)
+        #expect(app.runners.first { $0.id == second.runnerDir.path }?.serviceConfig?.hasAutomaticSupervision == false)
+        await app.applyServiceSupervisionSetup(startServices: false)
+        #expect(app.setupActionResults.count == 2)
+        #expect(app.runners.allSatisfy { $0.serviceConfig?.hasAutomaticSupervision == true })
+        #expect(launchd.bootstraps.isEmpty && launchd.bootouts.isEmpty && launchd.kickstarts.isEmpty)
+    }
+
+    @Test("Automatic recovery enables missing supervision and verifies fresh listener readiness", arguments: ["policy", "service"])
+    @MainActor
+    func automaticRecoveryRepairsMissingPolicy(mode: String) async throws {
+        let temp = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let launchAgents = temp.appendingPathComponent("LaunchAgents")
+        let fixture = try createRunnerFixture(in: temp,
+            includeServiceFile: mode != "service", includePlist: mode != "service",
+            launchAgentsURL: launchAgents, logsRootURL: temp.appendingPathComponent("Logs"))
+        if mode == "policy" { try Self.removeSupervisionPolicy(from: fixture.plistURL) }
+        let launchd = LifecycleLaunchdMock(snapshots: [:], didBootstrap: { mock, _ in
+            let started = Date()
+            mock.setStatus(.init(serviceName: fixture.serviceName, isLoaded: true, pid: 509, processStartedAt: started))
+            try Self.writeListenerLog(in: fixture.runnerDir, file: "Runner_recovered.log", at: started,
+                messages: ["INFO MessageListener] Session created."])
+        })
+        let app = try serviceActionApp(in: temp, launchAgents: launchAgents, launchd: launchd)
+        await app.performRefresh()
+        #expect(app.runners.first?.servicePID == nil)
+        #expect(await app.restartRunner(fixture.runnerDir.path).requiresSetup)
+        await app.performAutomaticRecovery()
+        #expect(app.serviceActionResults[fixture.runnerDir.path] == .recovered)
+        #expect(app.runners.first?.status == .idle)
+        #expect(app.runners.first?.serviceConfig?.hasAutomaticSupervision == true)
+        #expect(app.setupActionResults[fixture.runnerDir.path] == .activation(.recovered))
+        #expect(launchd.bootstraps.count == 1)
+        await app.performAutomaticRecovery()
+        #expect(launchd.bootstraps.count == 1)
+    }
+
+    @Test("Automatic recovery backs off and stops after three failures")
+    @MainActor
+    func automaticRecoveryBoundsRetries() async throws {
+        let temp = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let fixture = try restartFixture(in: temp)
+        let launchd = LifecycleLaunchdMock(snapshots: [:], didBootstrap: { _, _ in
+            throw CocoaError(.executableNotLoadable)
+        })
+        let app = try serviceActionApp(in: temp, launchAgents: fixture.launchAgents, launchd: launchd)
+        await app.performRefresh()
+        let now = Date()
+        await app.performAutomaticRecovery(now: now)
+        #expect(launchd.bootstraps.count == 1)
+        await app.performAutomaticRecovery(now: now.addingTimeInterval(59))
+        #expect(launchd.bootstraps.count == 1)
+        await app.performAutomaticRecovery(now: now.addingTimeInterval(60))
+        await app.performAutomaticRecovery(now: now.addingTimeInterval(180))
+        await app.performAutomaticRecovery(now: now.addingTimeInterval(900))
+        #expect(launchd.bootstraps.count == 3)
+        #expect(app.automaticRecoveryMessages[fixture.runnerDir.path]?.contains("stopped after 3 attempts") == true)
+    }
+
+    @Test("Automatic recovery respects persisted pauses, global pause, and disabled plist")
+    @MainActor
+    func automaticRecoveryRespectsPauses() async throws {
+        let temp = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let fixture = try restartFixture(in: temp)
+        let launchd = LifecycleLaunchdMock(snapshots: [:])
+        let defaults = try #require(UserDefaults(suiteName: "RunnerMonitorTests.Pauses.\(UUID())"))
+        defaults.set(temp.path, forKey: "RunnerMonitor.discoveryRootPath")
+        func makeApp() -> AppState {
+            AppState(userDefaults: defaults, discovery: RunnerDiscovery(launchAgentsDirectoryURL: fixture.launchAgents),
+                launchdReader: launchd, autoStartLoop: false)
+        }
+        let app = makeApp()
+        await app.performRefresh()
+        let runner = try #require(app.runners.first)
+        app.setAutomaticRecoveryPaused(true, for: runner)
+        let relaunched = makeApp()
+        await relaunched.performRefresh()
+        #expect(relaunched.isAutomaticRecoveryPaused(for: runner))
+        await relaunched.performAutomaticRecovery()
+        relaunched.setAutomaticRecoveryPaused(false, for: runner)
+        relaunched.automaticRecoveryEnabled = false
+        await relaunched.performAutomaticRecovery()
+        relaunched.automaticRecoveryEnabled = true
+        var plist = try Self.readPlist(fixture.plistURL)
+        plist["Disabled"] = true
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0).write(to: fixture.plistURL)
+        await relaunched.performAutomaticRecovery()
+        #expect(launchd.bootstraps.isEmpty && launchd.kickstarts.isEmpty && launchd.bootouts.isEmpty)
+        #expect(relaunched.automaticRecoveryMessages[runner.id]?.contains("Disabled") == true)
+    }
+
+    @Test("Automatic recovery rechecks running service state after an observed stop")
+    @MainActor
+    func automaticRecoverySkipsServiceThatStarted() async throws {
+        let temp = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let fixture = try restartFixture(in: temp)
+        let launchd = LifecycleLaunchdMock(snapshots: [:])
+        let app = try serviceActionApp(in: temp, launchAgents: fixture.launchAgents, launchd: launchd)
+        await app.performRefresh()
+        launchd.setStatus(.init(serviceName: fixture.serviceName, isLoaded: true, pid: 99))
+        let original = try Data(contentsOf: fixture.plistURL)
+        await app.performAutomaticRecovery()
+        #expect(try Data(contentsOf: fixture.plistURL) == original)
+        #expect(launchd.bootstraps.isEmpty && launchd.kickstarts.isEmpty && launchd.bootouts.isEmpty)
+    }
+
+    @Test("Automatic recovery never replaces a process that starts immediately before kickstart")
+    @MainActor
+    func automaticRecoverySkipsLateStart() async throws {
+        let temp = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let fixture = try restartFixture(in: temp)
+        let stopped = LaunchdServiceSnapshot(serviceName: fixture.serviceName, isLoaded: true)
+        let launchd = LifecycleLaunchdMock(snapshots: [fixture.serviceName: stopped])
+        let app = try serviceActionApp(in: temp, launchAgents: fixture.launchAgents, launchd: launchd)
+        await app.performRefresh()
+        let running = LaunchdServiceSnapshot(serviceName: fixture.serviceName, isLoaded: true, pid: 777)
+        // Plan, automatic inspection, apply precheck, and prepared inspection all see stopped.
+        // The lifecycle's final inspection observes that launchd has already started a process.
+        launchd.setNextSnapshots([stopped, stopped, stopped, stopped, running], for: fixture.serviceName)
+        await app.performAutomaticRecovery()
+        #expect(launchd.kickstarts.isEmpty && launchd.bootstraps.isEmpty && launchd.bootouts.isEmpty)
+        #expect(app.setupActionResults[fixture.runnerDir.path] == .activation(.skipped("Service started before automatic recovery. No restart performed.")))
+    }
+
+    @Test("A configured policy never claims runtime health or that no action is needed")
+    func configuredPolicyDoesNotClaimRuntimeHealth() {
+        #expect(ServiceSetupActionKind.none.rawValue == "Supervision policy configured")
+    }
+
     @Test("Supervision setup recovers a loaded, stopped LaunchAgent and preserves unrelated plist settings")
     @MainActor
     func setupRecoversLoadedStoppedRunner() async throws {

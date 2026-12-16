@@ -8,16 +8,18 @@ public struct RunnerRow: View {
     private let serviceActionResult: RunnerServiceActionResult?
     private let restartAllResult: RunnerServiceActionResult?
     private let onRestart: (() -> Void)?
+    private let automaticRecoveryMessage: String?
     private let onSetup: (() -> Void)?
     @State private var showingFeedback = false
 
-    public init(runner: Runner, isRestarting: Bool = false, serviceActionResult: RunnerServiceActionResult? = nil, restartAllResult: RunnerServiceActionResult? = nil, onRestart: (() -> Void)? = nil, onSetup: (() -> Void)? = nil, onSelect: @escaping () -> Void) {
+    public init(runner: Runner, isRestarting: Bool = false, serviceActionResult: RunnerServiceActionResult? = nil, restartAllResult: RunnerServiceActionResult? = nil, automaticRecoveryMessage: String? = nil, onRestart: (() -> Void)? = nil, onSetup: (() -> Void)? = nil, onSelect: @escaping () -> Void) {
         self.runner = runner
         self.isRestarting = isRestarting
         self.serviceActionResult = serviceActionResult
         self.restartAllResult = restartAllResult
         self.onRestart = onRestart
         self.onSetup = onSetup
+        self.automaticRecoveryMessage = automaticRecoveryMessage
         self.onSelect = onSelect
     }
 
@@ -27,7 +29,10 @@ public struct RunnerRow: View {
     }
     private var feedback: String {
         var messages: [String] = []
-        if needsSetup { messages.append("Automatic supervision is missing") }
+        if runner.registration != nil && runner.serviceConfig?.hasAutomaticSupervision != true {
+            messages.append("Automatic supervision is missing")
+        }
+        if let automaticRecoveryMessage { messages.append(automaticRecoveryMessage) }
         if let serviceActionResult { messages.append(serviceActionResult.message) }
         if let restartAllResult, restartAllResult != serviceActionResult { messages.append("Restart All · \(restartAllResult.message)") }
         return messages.joined(separator: "\n")
@@ -60,7 +65,7 @@ public struct RunnerRow: View {
             HStack(spacing: 10) {
                 if isRestarting { ProgressView().controlSize(.mini); Text("Restarting…").font(.caption) }
                 Spacer(minLength: 0)
-                if needsSetup, let onSetup { Button("Open Settings", action: onSetup).buttonStyle(.borderless).font(.caption) }
+                if (needsSetup || runner.status == .stopped || automaticRecoveryMessage != nil), let onSetup { Button("Maintenance", action: onSetup).buttonStyle(.borderless).font(.caption) }
                 if let onRestart {
                     Button("Restart", action: onRestart).buttonStyle(.borderless).font(.caption)
                         .accessibilityLabel("Restart \(runner.displayName)").disabled(isRestarting)

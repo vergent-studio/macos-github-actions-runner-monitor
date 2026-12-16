@@ -56,6 +56,8 @@ struct RunnerInstallationTests {
         #expect(app.runners.first?.serviceConfig?.throttleInterval == 60)
         #expect(await installer.packageURL == URL(string: "https://github.com/actions/runner/releases/download/v2.338.2/actions-runner-osx-arm64-2.338.2.tar.gz"))
         #expect(await installer.configuration?.includeDefaultLabels == false)
+        #expect(app.isAutomaticRecoveryPaused(for: try #require(app.runners.first)))
+        await app.performAutomaticRecovery()
         #expect(fixture.launchd.mutations.isEmpty)
     }
     @MainActor
