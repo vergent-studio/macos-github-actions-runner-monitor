@@ -6,6 +6,8 @@ public struct MenuBarView: View {
     @Environment(\.openWindow) private var openWindow
     @State private var dragStartHeight: CGFloat?
     @State private var draggedViewportHeight: CGFloat?
+    @State private var availableScreenHeight = NSScreen.main?.visibleFrame.height ?? 760
+    @State private var resizeCursorActive = false
 
     public init(appState: AppState) {
         self.appState = appState
@@ -121,6 +123,11 @@ public struct MenuBarView: View {
 
             resizeHandle
         }
+        .background {
+            DashboardWindowObserver { height in
+                if availableScreenHeight != height { availableScreenHeight = height }
+            }.frame(width: 0, height: 0)
+        }
         .onChange(of: appState.dashboardVisibleRunnerCount) { _, _ in
             dragStartHeight = nil
             draggedViewportHeight = nil
@@ -128,13 +135,10 @@ public struct MenuBarView: View {
     }
 
     private var dashboardLayout: DashboardLayout {
-        let screen = NSApp.currentEvent?.window?.screen
-            ?? NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
-            ?? NSScreen.main
         return DashboardLayout(
             runnerCount: appState.runners.count,
             targetCount: appState.dashboardVisibleRunnerCount,
-            availableScreenHeight: screen?.visibleFrame.height ?? 760,
+            availableScreenHeight: availableScreenHeight,
             manualViewportHeight: draggedViewportHeight ?? appState.dashboardManualViewportHeight
         )
     }
@@ -147,7 +151,12 @@ public struct MenuBarView: View {
             .frame(height: 16)
             .contentShape(Rectangle())
             .onHover { hovering in
+                guard hovering != resizeCursorActive else { return }
+                resizeCursorActive = hovering
                 if hovering { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
+            }
+            .onDisappear {
+                if resizeCursorActive { NSCursor.pop(); resizeCursorActive = false }
             }
             .gesture(
                 DragGesture(minimumDistance: 1, coordinateSpace: .global)
@@ -278,4 +287,42 @@ public struct MenuBarView: View {
         formatter.dateFormat = "HH:mm:ss"
         return formatter
     }()
+}
+
+/// Tracks the host window instead of whichever display currently contains the mouse.
+private struct DashboardWindowObserver: NSViewRepresentable {
+    let onChange: @MainActor (CGFloat) -> Void
+    func makeNSView(context: Context) -> DashboardScreenView {
+        let view = DashboardScreenView()
+        view.onChange = onChange
+        return view
+    }
+    func updateNSView(_ view: DashboardScreenView, context: Context) {
+        view.onChange = onChange
+        view.publishHeight()
+    }
+    static func dismantleNSView(_ view: DashboardScreenView, coordinator: ()) {
+        view.stopObserving()
+    }
+}
+
+private final class DashboardScreenView: NSView {
+    var onChange: (@MainActor (CGFloat) -> Void)?
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        stopObserving()
+        guard let window else { return }
+        NotificationCenter.default.addObserver(self, selector: #selector(screenChanged), name: NSWindow.didChangeScreenNotification, object: window)
+        NotificationCenter.default.addObserver(self, selector: #selector(screenChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        publishHeight()
+    }
+    func stopObserving() { NotificationCenter.default.removeObserver(self) }
+    @objc private func screenChanged() { publishHeight() }
+    func publishHeight() {
+        Task { @MainActor [weak self] in
+            guard let self, let screen = window?.screen else { return }
+            onChange?(screen.visibleFrame.height)
+        }
+    }
+    deinit { NotificationCenter.default.removeObserver(self) }
 }
