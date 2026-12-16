@@ -109,6 +109,29 @@ public final class AppState {
         }
     }
 
+    /// Preferred number of runner cards visible before scrolling, subject to screen space.
+    public var dashboardVisibleRunnerCount: Int {
+        didSet {
+            let normalized = max(1, min(10, dashboardVisibleRunnerCount))
+            if dashboardVisibleRunnerCount != normalized { dashboardVisibleRunnerCount = normalized }
+            userDefaults.set(normalized, forKey: Keys.dashboardVisibleRunnerCount)
+            if oldValue != normalized { dashboardManualViewportHeight = 0 }
+        }
+    }
+
+    /// Zero selects automatic sizing; a positive value remembers a manual bottom-edge resize.
+    public var dashboardManualViewportHeight: Double {
+        didSet {
+            let normalized = Self.normalizedDashboardHeight(dashboardManualViewportHeight)
+            if dashboardManualViewportHeight != normalized { dashboardManualViewportHeight = normalized }
+            userDefaults.set(normalized, forKey: Keys.dashboardManualViewportHeight)
+        }
+    }
+
+    private static func normalizedDashboardHeight(_ value: Double) -> Double {
+        value.isFinite && value > 0 ? max(160, min(2000, value)) : 0
+    }
+
     public var notifyOnFailures: Bool {
         didSet {
             userDefaults.set(notifyOnFailures, forKey: Keys.notifyOnFailures)
@@ -166,6 +189,8 @@ public final class AppState {
         static let discoveryRootPath = "RunnerMonitor.discoveryRootPath"
         static let refreshIntervalSeconds = "RunnerMonitor.refreshIntervalSeconds"
         static let maxDisplayedLogLines = "RunnerMonitor.maxDisplayedLogLines"
+        static let dashboardVisibleRunnerCount = "RunnerMonitor.dashboardVisibleRunnerCount"
+        static let dashboardManualViewportHeight = "RunnerMonitor.dashboardManualViewportHeight"
         static let notifyOnFailures = "RunnerMonitor.notifyOnFailures"
         static let notifyOnRestarts = "RunnerMonitor.notifyOnRestarts"
         static let notifyOnJobs = "RunnerMonitor.notifyOnJobs"
@@ -220,6 +245,10 @@ public final class AppState {
 
         let storedMaxLines = userDefaults.integer(forKey: Keys.maxDisplayedLogLines)
         self.maxDisplayedLogLines = storedMaxLines > 0 ? storedMaxLines : 300
+
+        let storedVisibleCount = userDefaults.object(forKey: Keys.dashboardVisibleRunnerCount) as? Int ?? 5
+        self.dashboardVisibleRunnerCount = max(1, min(10, storedVisibleCount))
+        self.dashboardManualViewportHeight = Self.normalizedDashboardHeight(userDefaults.double(forKey: Keys.dashboardManualViewportHeight))
 
         self.notifyOnFailures = userDefaults.object(forKey: Keys.notifyOnFailures) as? Bool ?? true
         self.notifyOnRestarts = userDefaults.object(forKey: Keys.notifyOnRestarts) as? Bool ?? true

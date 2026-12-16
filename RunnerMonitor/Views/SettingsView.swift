@@ -15,6 +15,7 @@ public struct SettingsView: View {
                 Text("App Settings")
                     .font(.largeTitle.bold())
                 discoverySection
+                comfortSection
                 pollingSection
                 startupSection
                 notificationsSection
@@ -45,6 +46,24 @@ public struct SettingsView: View {
                 }
 
                 Text("Runner Monitor scans child directories matching runner-* in read-only mode.")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var comfortSection: some View {
+        settingsCard(title: "Comfort") {
+            VStack(alignment: .leading, spacing: 10) {
+                Stepper("Default visible runners · \(appState.dashboardVisibleRunnerCount)", value: $appState.dashboardVisibleRunnerCount, in: 1...10)
+                    .font(.system(size: 12))
+                Text("Show up to this many runner cards before scrolling, limited by available screen space. Drag the bottom edge of the dashboard to make it taller or shorter.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                Button("Reset dashboard size") { appState.dashboardManualViewportHeight = 0 }
+                    .controlSize(.small)
+                    .disabled(appState.dashboardManualViewportHeight == 0)
+                Text("Changing the default returns the dashboard to automatic sizing.")
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
             }
