@@ -28,7 +28,7 @@ Thank you for contributing to **Runner Monitor**! This document outlines how to 
 ## Architectural & Code Guidelines
 
 1. **Keep Monitoring Read-Only**:
-   - The monitoring loop (`RunnerDiscovery`, `LaunchdStatusReader`, `RunnerLogReader`, `RunnerStatusResolver`) must remain strictly read-only. Never start, stop, or mutate runner services from the background polling loop.
+   - The monitoring loop (`RunnerDiscovery`, `LaunchdStatusReader`, `RunnerLogReader`, `RunnerStatusResolver`) must remain strictly read-only. Never start, stop, or mutate runner services from the background polling loop. Automatic recovery belongs in the separate recovery coordinator, with fresh service checks, shared service reservations, persisted stop intent, and bounded retries.
 2. **Evidence-Based Status Resolution**:
    - Every status transition in `RunnerStatusResolver` must be backed by concrete evidence from `launchd` and the current runner session log. Prefer `.unknown` with a clear human-readable explanation over guessing.
 3. **No Hard-Coded Machine or Account Details**:

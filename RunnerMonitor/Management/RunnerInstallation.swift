@@ -74,7 +74,7 @@ extension AppState {
         let root = URL(fileURLWithPath: (discoveryRootPath as NSString).expandingTildeInPath, isDirectory: true)
         let plan = RunnerManagementPlan(title: "Install runner \(request.configuration.name)", directoryURL: request.directoryURL, discoveryRootURL: root)
         let provider = github.provider
-        return submitManagementOperation(plan) { context in
+        return submitManagementOperation(plan, shouldBeRunningAfterSuccess: request.supervision.shouldBeRunning) { context in
             await RunnerInstallationOperation.apply(request, installer: installer, provider: provider, context: context)
         }
     }

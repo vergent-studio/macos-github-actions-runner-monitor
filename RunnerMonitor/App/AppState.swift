@@ -8,6 +8,13 @@ public enum ManagementDestination: String, CaseIterable, Sendable {
     case settings
 }
 
+public enum ManagementSection: String, CaseIterable, Sendable {
+    case configuration = "Configuration"
+    case registration = "Registration"
+    case maintenance = "Maintenance"
+    case activity = "Activity"
+}
+
 public enum SetupPlanScanState: Sendable, Equatable {
     case idle
     case scanning
@@ -33,12 +40,22 @@ public final class AppState {
     public var lastRefreshedAt: Date?
     public var lastRefreshDurationMs: Double?
     public var managementDestination: ManagementDestination = .runners
+    public var managementSection: ManagementSection = .configuration
+    public var isFleetMaintenanceSelected = false
     public var selectedManagementRunnerID: String?
     public private(set) var setupPlanScanState: SetupPlanScanState = .idle
     public private(set) var lastSetupPlanRefreshAt: Date?
     public var setupPlanItems: [RunnerServiceSetupPlanItem] = []
     public private(set) var setupActionResults: [String: RunnerServiceSetupResult] = [:]
     public private(set) var isApplyingSupervisionSetup = false
+    public private(set) var automaticRecoveryMessages: [String: String] = [:]
+    public var automaticRecoveryEnabled = true {
+        didSet { userDefaults.set(automaticRecoveryEnabled, forKey: "RunnerMonitor.automaticRecoveryEnabled") }
+    }
+    public private(set) var pausedRecoveryIdentities: Set<String> = []
+    @ObservationIgnored private var recoveryAttempts: [String: Int] = [:]
+    @ObservationIgnored private var recoveryLastAttempt: [String: Date] = [:]
+    @ObservationIgnored private var isRecoveringAutomatically = false
     public private(set) var serviceActionResults: [String: RunnerServiceActionResult] = [:]
     public private(set) var isRestartingAll = false
     public private(set) var restartAllResults: [String: RunnerServiceActionResult] = [:]
@@ -182,6 +199,7 @@ public final class AppState {
     private var reservedServiceActions: [String: String] = [:]
 
     private var refreshLoopTask: Task<Void, Never>?
+    private var automaticRecoveryLoopTask: Task<Void, Never>?
     private var wakeObserver: NSObjectProtocol?
     private let maxRecentEvents: Int = 50
 
@@ -255,9 +273,12 @@ public final class AppState {
         self.notifyOnJobs = userDefaults.object(forKey: Keys.notifyOnJobs) as? Bool ?? false
         self.launchAtLogin = userDefaults.object(forKey: Keys.launchAtLogin) as? Bool ?? false
 
+        automaticRecoveryEnabled = userDefaults.object(forKey: "RunnerMonitor.automaticRecoveryEnabled") as? Bool ?? true
+        pausedRecoveryIdentities = Set(userDefaults.stringArray(forKey: "RunnerMonitor.pausedAutomaticRecovery") ?? [])
         if autoStartLoop {
             setupSleepWakeObserver()
             restartRefreshLoop()
+            startAutomaticRecoveryLoop()
         }
     }
 
@@ -309,6 +330,18 @@ public final class AppState {
                 try? await Task.sleep(nanoseconds: nanoseconds)
                 if Task.isCancelled { break }
                 await self.performRefresh()
+            }
+        }
+    }
+
+    private func startAutomaticRecoveryLoop() {
+        automaticRecoveryLoopTask?.cancel()
+        automaticRecoveryLoopTask = Task { [weak self] in
+            while !Task.isCancelled {
+                // Let observation publish its initial snapshot before attempting recovery.
+                do { try await Task.sleep(for: .seconds(15)) } catch { break }
+                guard let self else { break }
+                await self.performAutomaticRecovery()
             }
         }
     }
@@ -472,11 +505,93 @@ public final class AppState {
         return result
     }
 
+    // Recovery is a separate coordinator; discovery/status polling remains read-only.
+    private func recoveryIdentity(_ runner: Runner) -> String {
+        [discoveryRootURL.standardizedFileURL.path, runner.id,
+         String(runner.registration?.agentId ?? 0), runner.registration?.gitHubUrl ?? ""].joined(separator: "|")
+    }
+
+    public func isAutomaticRecoveryPaused(for runner: Runner) -> Bool {
+        pausedRecoveryIdentities.contains(recoveryIdentity(runner))
+    }
+
+    public func setAutomaticRecoveryPaused(_ paused: Bool, for runner: Runner) {
+        let identity = recoveryIdentity(runner)
+        if paused { pausedRecoveryIdentities.insert(identity) }
+        else { pausedRecoveryIdentities.remove(identity) }
+        userDefaults.set(Array(pausedRecoveryIdentities), forKey: "RunnerMonitor.pausedAutomaticRecovery")
+        recoveryAttempts[identity] = nil
+        recoveryLastAttempt[identity] = nil
+        automaticRecoveryMessages[runner.id] = paused ? "Automatic recovery paused for this runner." : nil
+    }
+
+    public func performAutomaticRecovery(now: Date = Date()) async {
+        guard automaticRecoveryEnabled, !isRecoveringAutomatically, !isApplyingSupervisionSetup,
+              !Task.isCancelled else { return }
+        isRecoveringAutomatically = true
+        defer { isRecoveringAutomatically = false }
+        let root = discoveryRootURL
+        let observedRunners = runners
+        var attemptedRecovery = false
+        for runner in observedRunners {
+            guard !Task.isCancelled, root == discoveryRootURL, automaticRecoveryEnabled, !isApplyingSupervisionSetup else { break }
+            let identity = recoveryIdentity(runner)
+            if runner.status == .idle || runner.status == .busy {
+                recoveryAttempts[identity] = nil
+                recoveryLastAttempt[identity] = nil
+                automaticRecoveryMessages[runner.id] = nil
+                continue
+            }
+            guard runner.servicePID == nil, runner.currentJob == nil,
+                  runner.registration != nil, runner.hasCredentials, runner.hasValidBinaries,
+                  !isAutomaticRecoveryPaused(for: runner) else { continue }
+            let count = recoveryAttempts[identity, default: 0]
+            guard count < 3 else { continue }
+            if let last = recoveryLastAttempt[identity], now.timeIntervalSince(last) < Double(count * 60) { continue }
+            let plan = await buildSetupPlan(in: root)
+            guard root == discoveryRootURL, automaticRecoveryEnabled,
+                  !isAutomaticRecoveryPaused(for: runner), !Task.isCancelled,
+                  let item = plan.first(where: { $0.id == runner.id }) else { continue }
+            guard !isApplyingSupervisionSetup,
+                  reserveServiceAction(for: runner.id, serviceName: item.serviceName) else { continue }
+            automaticRecoveryMessages[runner.id] = "Attempting automatic recovery…"
+            attemptedRecovery = true
+            recoveryAttempts[identity] = count + 1
+            recoveryLastAttempt[identity] = now
+            let setup = setupManager
+            let lifecycle = serviceLifecycle
+            let backup = setupBackupRootURL
+            let result = await Task.detached(priority: .utility) {
+                await setup.recoverAutomatically(item, expectedRegistration: runner.registration,
+                    in: root, backupRootURL: backup, lifecycle: lifecycle)
+            }.value
+            releaseServiceAction(for: runner.id)
+            guard root == discoveryRootURL else { break }
+            setupActionResults[runner.id] = result
+            if result == .activation(.recovered) || result == .alreadyConfigured {
+                serviceActionResults[runner.id] = result == .activation(.recovered) ? .recovered : nil
+                automaticRecoveryMessages[runner.id] = "Automatic recovery verified a ready listener."
+            } else {
+                automaticRecoveryMessages[runner.id] = count + 1 >= 3
+                    ? "Automatic recovery stopped after 3 attempts. Open Maintenance. " + result.message
+                    : "Automatic recovery will retry. " + result.message
+            }
+        }
+        if attemptedRecovery {
+            await performRefresh()
+            await performSetupPlanRefresh()
+        }
+    }
+
     // MARK: - Service Supervision Setup
 
     public func showManagement(_ destination: ManagementDestination, runnerID: String? = nil) {
         managementDestination = destination
-        if let runnerID { selectedManagementRunnerID = runnerID }
+        if let runnerID {
+            isFleetMaintenanceSelected = false
+            selectedManagementRunnerID = runnerID
+            managementSection = .maintenance
+        }
         if selectedManagementRunnerID == nil { selectedManagementRunnerID = runners.first?.id }
     }
 
@@ -516,7 +631,7 @@ public final class AppState {
         }
     }
 
-    public func applyServiceSupervisionSetup(startServices: Bool = true) async {
+    public func applyServiceSupervisionSetup(for runnerID: String? = nil, startServices: Bool = true) async {
         guard !isApplyingSupervisionSetup else { return }
         isApplyingSupervisionSetup = true
         setupPlanGeneration += 1
@@ -526,13 +641,14 @@ public final class AppState {
         let backupRoot = setupBackupRootURL
         let setup = setupManager
         let lifecycle = serviceLifecycle
-        setupActionResults = [:]
+        if let runnerID { setupActionResults[runnerID] = nil } else { setupActionResults = [:] }
         let plan = await buildSetupPlan(in: rootURL)
         if generation == setupPlanGeneration, rootURL == discoveryRootURL {
             setupPlanItems = plan
         }
 
-        for item in plan {
+        for item in plan where runnerID == nil || item.id == runnerID {
+            guard generation == setupPlanGeneration, rootURL == discoveryRootURL else { break }
             guard reserveServiceAction(for: item.id, serviceName: item.serviceName) else {
                 setupActionResults[item.id] = .activation(.skipped("A service action is already in progress."))
                 continue
@@ -543,6 +659,11 @@ public final class AppState {
                     for: item, in: rootURL, backupRootURL: backupRoot, startServices: startServices, lifecycle: lifecycle
                 )
             }.value
+            if let runner = runners.first(where: { $0.id == item.id }), startServices,
+               setupActionResults[item.id] == .activation(.recovered) || setupActionResults[item.id] == .alreadyConfigured {
+                setAutomaticRecoveryPaused(false, for: runner)
+                serviceActionResults[item.id] = setupActionResults[item.id] == .activation(.recovered) ? .recovered : nil
+            }
         }
 
         isApplyingSupervisionSetup = false
@@ -564,6 +685,7 @@ public final class AppState {
         _ plan: RunnerManagementPlan,
         deferUntilIdle: Bool = false,
         additionalRunnerIDs: [String] = [],
+        shouldBeRunningAfterSuccess: Bool? = nil,
         execute: @escaping @Sendable (RunnerManagementContext) async -> RunnerManagementResult
     ) -> UUID? {
         guard reserveServiceAction(for: plan.runnerID, serviceName: plan.expectedServiceConfig?.serviceName) else { return nil }
@@ -682,7 +804,16 @@ public final class AppState {
                     if self.selectedManagementRunnerID == plan.runnerID { self.selectedManagementRunnerID = resultingID }
                     if self.selectedRunnerId == plan.runnerID { self.selectedRunnerId = resultingID }
                 }
+                // Keep the service reservation until observation has published the changed identity.
+                while self.isRefreshing && !Task.isCancelled {
+                    do { try await Task.sleep(for: .milliseconds(10)) } catch { break }
+                }
                 await self.performRefresh()
+                if result.succeeded, submittedRoot == self.discoveryRootURL.standardizedFileURL,
+                   let shouldRun = shouldBeRunningAfterSuccess,
+                   let updatedRunner = self.runners.first(where: { $0.id == (result.resultingRunnerID ?? plan.runnerID) }) {
+                    self.setAutomaticRecoveryPaused(!shouldRun, for: updatedRunner)
+                }
                 self.finishManagement(plan.id, result: result)
                 return
             }
@@ -706,7 +837,8 @@ public final class AppState {
     public func submitRunnerRelocation(for runnerID: String, destinationURL: URL, deferUntilIdle: Bool = false) -> UUID? {
         guard let runner = runners.first(where: { $0.id == runnerID }) else { return nil }
         let plan = RunnerManagementPlan(title: "Relocate runner installation", runner: runner, discoveryRootURL: discoveryRootURL)
-        return submitManagementOperation(plan, deferUntilIdle: deferUntilIdle, additionalRunnerIDs: [destinationURL.path]) { context in
+        return submitManagementOperation(plan, deferUntilIdle: deferUntilIdle, additionalRunnerIDs: [destinationURL.path],
+            shouldBeRunningAfterSuccess: runner.servicePID != nil && !isAutomaticRecoveryPaused(for: runner)) { context in
             await RunnerRelocation.move(to: destinationURL, context: context)
         }
     }
@@ -726,7 +858,8 @@ public final class AppState {
     ) -> UUID? {
         guard let runner = runners.first(where: { $0.id == runnerID }) else { return nil }
         let plan = RunnerManagementPlan(title: "Update service supervision", runner: runner, discoveryRootURL: discoveryRootURL)
-        return submitManagementOperation(plan, deferUntilIdle: deferUntilIdle) { context in
+        return submitManagementOperation(plan, deferUntilIdle: deferUntilIdle,
+            shouldBeRunningAfterSuccess: settings.shouldBeRunning) { context in
             await RunnerSupervisionEditor.apply(settings, context: context)
         }
     }

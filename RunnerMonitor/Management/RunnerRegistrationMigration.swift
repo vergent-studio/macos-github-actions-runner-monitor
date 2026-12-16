@@ -50,7 +50,8 @@ extension AppState {
         let root = URL(fileURLWithPath: (discoveryRootPath as NSString).expandingTildeInPath)
         let plan = RunnerManagementPlan(title: "Move runner registration to \(request.destination.target.displayName)", runner: runner, discoveryRootURL: root)
         let provider = github.provider
-        return submitManagementOperation(plan, deferUntilIdle: deferUntilIdle) { context in
+        return submitManagementOperation(plan, deferUntilIdle: deferUntilIdle,
+            shouldBeRunningAfterSuccess: request.supervision.shouldBeRunning) { context in
             await RunnerRegistrationTransition.apply(request, context: context, provider: provider, installer: installer)
         }
     }

@@ -19,20 +19,12 @@ public struct RunnerManagementView: View {
     public static let windowID = "runner-management"
     @Bindable var appState: AppState
     @State private var showingInstallation = false
-    @State private var detailSection = DetailSection.configuration
     @State private var configurationPanel = ConfigurationPanel.identity
 
     private enum ConfigurationPanel: String, CaseIterable {
         case identity = "Name & Work"
         case metadata = "Labels & Group"
         case supervision = "Supervision"
-    }
-
-    private enum DetailSection: String, CaseIterable {
-        case configuration = "Configuration"
-        case registration = "Registration"
-        case maintenance = "Maintenance"
-        case activity = "Activity"
     }
 
     public init(appState: AppState) { self.appState = appState }
@@ -58,7 +50,10 @@ public struct RunnerManagementView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 if appState.managementDestination == .runners {
-                    List(appState.runners, selection: $appState.selectedManagementRunnerID) { runner in
+                    List(appState.runners, selection: Binding(get: { appState.selectedManagementRunnerID }, set: {
+                        appState.selectedManagementRunnerID = $0
+                        if $0 != nil { appState.isFleetMaintenanceSelected = false }
+                    })) { runner in
                         VStack(alignment: .leading, spacing: 5) {
                             Text(runner.displayName).fontWeight(.medium)
                             Label(runner.status.displayTitle, systemImage: runner.status.symbolName)
@@ -76,6 +71,11 @@ public struct RunnerManagementView: View {
                     .scrollContentBackground(.hidden)
                     .contentMargins(.horizontal, 0, for: .scrollContent)
                     .accessibilityLabel("Local runners")
+                    Button("Fleet Maintenance") {
+                        appState.selectedManagementRunnerID = nil
+                        appState.isFleetMaintenanceSelected = true
+                    }
+                    .fontWeight(appState.isFleetMaintenanceSelected ? .semibold : .regular)
                     Button("Add Runner…") { showingInstallation = true }
                     Button("Refresh runner status") { appState.triggerImmediateRefresh() }
                 } else {
@@ -94,10 +94,19 @@ public struct RunnerManagementView: View {
             Group {
                 if appState.managementDestination == .settings {
                     SettingsView(appState: appState)
+                } else if appState.isFleetMaintenanceSelected {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 18) {
+                            Text("Fleet Maintenance").font(.largeTitle.bold())
+                            Text("Actions here apply to all discovered runners. Select a runner in the sidebar to maintain only that installation.")
+                                .foregroundStyle(.secondary)
+                            ServiceSupervisionView(appState: appState)
+                        }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 } else {
                     VStack(alignment: .leading, spacing: 0) {
-                        Picker("Runner details", selection: $detailSection) {
-                            ForEach(DetailSection.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        Picker("Runner details", selection: $appState.managementSection) {
+                            ForEach(ManagementSection.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }
                         .pickerStyle(.segmented)
                         .labelsHidden()
@@ -109,7 +118,7 @@ public struct RunnerManagementView: View {
                                     Label(runner.status.displayTitle, systemImage: runner.status.symbolName)
                                         .foregroundStyle(statusColor(for: runner.status))
                                     Text(runner.statusExplanation).foregroundStyle(.secondary)
-                                    if detailSection == .configuration {
+                                    if appState.managementSection == .configuration {
                                         DisclosureGroup("Installation details") {
                                             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
                                                 detail("Registration", runner.registration?.repositoryDisplayName ?? "Incomplete")
@@ -133,23 +142,24 @@ public struct RunnerManagementView: View {
                                         case .supervision:
                                             RunnerSupervisionEditorView(appState: appState, runner: runner).id(runner.id)
                                         }
-                                    } else if detailSection == .registration {
+                                    } else if appState.managementSection == .registration {
                                         GitHubManagementView(state: appState.github, runner: runner)
                                         RunnerRegistrationMigrationView(appState: appState, runner: runner).id("migration-" + runner.id)
-                                    } else if detailSection == .maintenance {
+                                    } else if appState.managementSection == .maintenance {
+                                        ServiceSupervisionView(appState: appState, runnerID: runner.id).id("health-" + runner.id)
                                         RunnerRelocationView(appState: appState, runner: runner).id("relocation-" + runner.id)
-                                        RunnerRemovalView(appState: appState, runner: runner).id("removal-" + runner.id)
+                                        DisclosureGroup("Remove this runner") {
+                                            RunnerRemovalView(appState: appState, runner: runner).id("removal-" + runner.id)
+                                        }
                                     }
                                 } else {
                                     Text("Manage Runners").font(.largeTitle.bold())
                                     Text(appState.runners.isEmpty ? "No local runners discovered. Choose the discovery root in App Settings." : "Select a runner to inspect its installation and service health.")
                                         .foregroundStyle(.secondary)
                                 }
-                                if detailSection == .registration && selectedRunner == nil {
+                                if appState.managementSection == .registration && selectedRunner == nil {
                                     GitHubManagementView(state: appState.github, runner: nil)
-                                } else if detailSection == .maintenance {
-                                    ServiceSupervisionView(appState: appState)
-                                } else if detailSection == .activity {
+                                } else if appState.managementSection == .activity {
                                     RunnerManagementHistoryView(appState: appState)
                                 }
                             }
@@ -178,21 +188,40 @@ public struct RunnerManagementView: View {
     }
 
     private func reconcileSelection() {
-        if selectedRunner == nil { appState.selectedManagementRunnerID = appState.runners.first?.id }
+        if selectedRunner == nil && !appState.isFleetMaintenanceSelected { appState.selectedManagementRunnerID = appState.runners.first?.id }
     }
 }
 
 public struct ServiceSupervisionView: View {
     @Bindable var appState: AppState
     @State private var showConfirmation = false
+    let runnerID: String?
+    private var items: [RunnerServiceSetupPlanItem] {
+        appState.setupPlanItems.filter { runnerID == nil || $0.id == runnerID }
+    }
 
-    public init(appState: AppState) { self.appState = appState }
+    public init(appState: AppState, runnerID: String? = nil) {
+        self.appState = appState
+        self.runnerID = runnerID
+    }
 
     public var body: some View {
-        GroupBox("Service Supervision Setup") {
+        GroupBox("Service Health & Recovery") {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Review automatic recovery for all discovered runners.")
+                Text(runnerID == nil ? "Review and repair services across the fleet." : "Inspect and repair only this runner’s service.")
                     .foregroundStyle(.secondary)
+                if let runnerID, let runner = appState.runners.first(where: { $0.id == runnerID }) {
+                    Toggle("Automatic recovery for this runner", isOn: Binding(
+                        get: { !appState.isAutomaticRecoveryPaused(for: runner) },
+                        set: { appState.setAutomaticRecoveryPaused(!$0, for: runner) }))
+                    if !appState.automaticRecoveryEnabled {
+                        Text("Automatic recovery is paused globally in Fleet Maintenance.").foregroundStyle(.orange)
+                    }
+                } else if runnerID == nil {
+                    Toggle("Automatic recovery for the fleet", isOn: $appState.automaticRecoveryEnabled)
+                }
+                Text("Stopped runners are repaired automatically while the app is open. Running and disabled services are left alone. After three failed attempts, review the guidance here.")
+                    .font(.callout).foregroundStyle(.secondary)
                 switch appState.setupPlanScanState {
                 case .idle:
                     Text("Refresh the setup plan to inspect service supervision.")
@@ -203,34 +232,46 @@ public struct ServiceSupervisionView: View {
                     }
                 case .completed:
                     if let date = appState.lastSetupPlanRefreshAt {
-                        Text("Plan refreshed \(date.formatted(date: .omitted, time: .standard)) · \(appState.setupPlanItems.count) runners")
+                        Text("Plan refreshed \(date.formatted(date: .omitted, time: .standard)) · \(items.count) runners")
                             .font(.callout)
                             .foregroundStyle(.secondary)
                     }
-                    if appState.setupPlanItems.isEmpty { Text("No runner directories discovered for service supervision.") }
+                    if items.isEmpty { Text("No runner directories discovered for service supervision.") }
                 case .failed(let reason):
                     Label("Setup inspection failed", systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange)
                     Text(reason).textSelection(.enabled)
                 }
-                ForEach(appState.setupPlanItems) { item in
+                ForEach(items) { item in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(item.runnerName).fontWeight(.semibold)
-                        Text(item.action.rawValue).foregroundStyle(item.action == .none ? .green : .orange)
+                        if let runner = appState.runners.first(where: { $0.id == item.id }) {
+                            Label(runner.status.displayTitle, systemImage: runner.status.symbolName)
+                                .foregroundStyle(statusColor(for: runner.status))
+                            Text(runner.statusExplanation).font(.callout)
+                        } else {
+                            Text("Live status unavailable — refresh runner status.").foregroundStyle(.orange)
+                        }
+                        if let message = appState.automaticRecoveryMessages[item.id] {
+                            Text(message).font(.callout).foregroundStyle(.orange)
+                        }
+                        Text(item.action.rawValue).foregroundStyle(.secondary)
                         Text(item.explanation).font(.callout).foregroundStyle(.secondary)
                         if let result = appState.setupActionResults[item.id] {
-                            Text(result.message).font(.callout).fontWeight(.medium)
+                            Text("Last setup attempt: " + result.message).font(.callout).foregroundStyle(.secondary)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(10)
                     .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
                 }
-                HStack {
-                    Button("Refresh Setup Plan") { appState.refreshSetupPlan() }
+                VStack(alignment: .leading, spacing: 8) {
+                    Button(runnerID == nil ? "Check All Services" : "Check This Service") {
+                        Task { await appState.performRefresh(); await appState.performSetupPlanRefresh() }
+                    }
                         .disabled(appState.isApplyingSupervisionSetup)
-                    Button("Configure & Start LaunchAgents…") { showConfirmation = true }
-                        .disabled(appState.isApplyingSupervisionSetup || appState.setupPlanScanState != .completed || appState.setupPlanItems.isEmpty || appState.setupPlanItems.allSatisfy { $0.action == .skipNotConfigured })
+                    Button(runnerID == nil ? "Repair & Start All…" : "Repair & Start This Runner…") { showConfirmation = true }
+                        .disabled(appState.isApplyingSupervisionSetup || appState.setupPlanScanState != .completed || items.isEmpty || items.allSatisfy { $0.action == .skipNotConfigured })
                     if appState.isApplyingSupervisionSetup {
                         ProgressView().controlSize(.small)
                         Text("Configuring supervision…")
@@ -240,12 +281,17 @@ public struct ServiceSupervisionView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(10)
         }
-        .task(id: appState.discoveryRootPath) { await appState.performSetupPlanRefresh() }
-        .alert("Configure LaunchAgent Supervision?", isPresented: $showConfirmation) {
+        .task(id: appState.discoveryRootPath) {
+            await appState.performRefresh()
+            await appState.performSetupPlanRefresh()
+        }
+        .alert(runnerID == nil ? "Repair All Runner Services?" : "Repair This Runner’s Service?", isPresented: $showConfirmation) {
             Button("Cancel", role: .cancel) {}
-            Button("Apply & Start Services") { Task { await appState.applyServiceSupervisionSetup() } }
+            Button(runnerID == nil ? "Repair & Start All" : "Repair & Start Runner") {
+                Task { await appState.applyServiceSupervisionSetup(for: runnerID) }
+            }
         } message: {
-            Text("This backs up existing LaunchAgent files, configures RunAtLoad, KeepAlive, and a 30-second throttle, and starts eligible services. launchd can then recover them when Runner Monitor is closed.")
+            Text("Applies to " + (runnerID == nil ? "all discovered runners" : "this runner only") + ". Backs up changed LaunchAgent files, configures automatic supervision where needed, and starts eligible services after checking activity. Existing valid supervision policies are preserved.")
         }
     }
 }

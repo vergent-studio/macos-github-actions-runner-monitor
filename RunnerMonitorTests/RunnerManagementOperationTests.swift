@@ -22,6 +22,8 @@ struct RunnerManagementOperationTests {
             return
         }
         #expect(result.succeeded)
+        #expect(app.isAutomaticRecoveryPaused(for: runner))
+        await app.performAutomaticRecovery()
         #expect(fixture.launchd.mutations.isEmpty)
         #expect(app.serviceActionRunnerIDs.isEmpty)
     }

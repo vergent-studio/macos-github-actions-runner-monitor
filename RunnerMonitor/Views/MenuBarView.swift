@@ -245,6 +245,7 @@ public struct MenuBarView: View {
                             isRestarting: appState.serviceActionRunnerIDs.contains(runner.id),
                             serviceActionResult: appState.serviceActionResults[runner.id],
                             restartAllResult: appState.restartAllResults[runner.id],
+                            automaticRecoveryMessage: appState.automaticRecoveryMessages[runner.id],
                             onRestart: {
                                 Task { await appState.restartRunner(runner.id) }
                             },
