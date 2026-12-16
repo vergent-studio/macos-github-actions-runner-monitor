@@ -21,4 +21,13 @@ struct DashboardLayoutTests {
         #expect(DashboardLayout(runnerCount: 8, targetCount: 5, availableScreenHeight: 500, manualViewportHeight: 1800).viewportHeight == 364)
         #expect(DashboardLayout(runnerCount: 8, targetCount: 5, availableScreenHeight: 1000, manualViewportHeight: 1).viewportHeight == 172)
     }
+    @Test("The complete popup fits after measured controls and window chrome are included")
+    func completePopupBounds() {
+        let automatic = DashboardLayout(runnerCount: 10, targetCount: 10, availableScreenHeight: 500, nonScrollingHeight: 210, windowChromeHeight: 38)
+        #expect(automatic.viewportHeight == 252)
+        let manual = DashboardLayout(runnerCount: 10, targetCount: 10, availableScreenHeight: 180, manualViewportHeight: 2000, nonScrollingHeight: 140, windowChromeHeight: 30)
+        #expect(manual.viewportHeight == 10)
+        #expect(manual.viewportHeight + 140 + 30 <= 180)
+    }
+
 }

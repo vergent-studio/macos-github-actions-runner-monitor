@@ -8,6 +8,8 @@ public struct MenuBarView: View {
     @State private var draggedViewportHeight: CGFloat?
     @State private var availableScreenHeight = NSScreen.main?.visibleFrame.height ?? 760
     @State private var resizeCursorActive = false
+    @State private var nonScrollingHeight: CGFloat = 104
+    @State private var windowChromeHeight: CGFloat = 32
 
     public init(appState: AppState) {
         self.appState = appState
@@ -28,6 +30,13 @@ public struct MenuBarView: View {
             }
         }
         .frame(width: 420)
+        .frame(maxHeight: max(0, availableScreenHeight - windowChromeHeight))
+        .background {
+            DashboardWindowObserver { height, chrome in
+                if availableScreenHeight != height { availableScreenHeight = height }
+                if windowChromeHeight != chrome { windowChromeHeight = chrome }
+            }.frame(width: 0, height: 0)
+        }
     }
 
     private var dashboardView: some View {
@@ -71,15 +80,16 @@ public struct MenuBarView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
+            .background(DashboardChromeMeasurement())
 
-            Divider()
+            Divider().background(DashboardChromeMeasurement())
 
             ScrollView {
                 dashboardBodyContent
             }
             .frame(height: dashboardLayout.viewportHeight)
 
-            Divider()
+            Divider().background(DashboardChromeMeasurement())
 
             // Footer
             HStack {
@@ -120,13 +130,12 @@ public struct MenuBarView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
+            .background(DashboardChromeMeasurement())
 
-            resizeHandle
+            resizeHandle.background(DashboardChromeMeasurement())
         }
-        .background {
-            DashboardWindowObserver { height in
-                if availableScreenHeight != height { availableScreenHeight = height }
-            }.frame(width: 0, height: 0)
+        .onPreferenceChange(DashboardChromeHeightKey.self) { height in
+            if height > 0, abs(nonScrollingHeight - height) > 0.5 { nonScrollingHeight = height }
         }
         .onChange(of: appState.dashboardVisibleRunnerCount) { _, _ in
             dragStartHeight = nil
@@ -139,7 +148,9 @@ public struct MenuBarView: View {
             runnerCount: appState.runners.count,
             targetCount: appState.dashboardVisibleRunnerCount,
             availableScreenHeight: availableScreenHeight,
-            manualViewportHeight: draggedViewportHeight ?? appState.dashboardManualViewportHeight
+            manualViewportHeight: draggedViewportHeight ?? appState.dashboardManualViewportHeight,
+            nonScrollingHeight: nonScrollingHeight,
+            windowChromeHeight: windowChromeHeight
         )
     }
 
@@ -291,7 +302,7 @@ public struct MenuBarView: View {
 
 /// Tracks the host window instead of whichever display currently contains the mouse.
 private struct DashboardWindowObserver: NSViewRepresentable {
-    let onChange: @MainActor (CGFloat) -> Void
+    let onChange: @MainActor (CGFloat, CGFloat) -> Void
     func makeNSView(context: Context) -> DashboardScreenView {
         let view = DashboardScreenView()
         view.onChange = onChange
@@ -307,12 +318,14 @@ private struct DashboardWindowObserver: NSViewRepresentable {
 }
 
 private final class DashboardScreenView: NSView {
-    var onChange: (@MainActor (CGFloat) -> Void)?
+    var onChange: (@MainActor (CGFloat, CGFloat) -> Void)?
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         stopObserving()
         guard let window else { return }
         NotificationCenter.default.addObserver(self, selector: #selector(screenChanged), name: NSWindow.didChangeScreenNotification, object: window)
+        NotificationCenter.default.addObserver(self, selector: #selector(screenChanged), name: NSWindow.didResizeNotification, object: window)
+        NotificationCenter.default.addObserver(self, selector: #selector(screenChanged), name: NSWindow.didMoveNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(screenChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         publishHeight()
     }
@@ -320,9 +333,31 @@ private final class DashboardScreenView: NSView {
     @objc private func screenChanged() { publishHeight() }
     func publishHeight() {
         Task { @MainActor [weak self] in
-            guard let self, let screen = window?.screen else { return }
-            onChange?(screen.visibleFrame.height)
+            guard let self, let window, let screen = window.screen else { return }
+            let visible = screen.visibleFrame.insetBy(dx: 0, dy: 6)
+            let chrome = max(0, window.frame.height - (window.contentView?.frame.height ?? window.frame.height))
+            onChange?(visible.height, chrome)
+            // Final native safety bound covers the full frame, including titlebar/shadow insets.
+            var frame = window.frame
+            frame.size.height = min(frame.height, visible.height)
+            frame.origin.y = min(max(frame.minY, visible.minY), visible.maxY - frame.height)
+            if abs(frame.height - window.frame.height) > 0.5 || abs(frame.minY - window.frame.minY) > 0.5 {
+                window.setFrame(frame, display: true)
+            }
         }
     }
     deinit { NotificationCenter.default.removeObserver(self) }
+}
+
+private struct DashboardChromeHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value += nextValue() }
+}
+
+private struct DashboardChromeMeasurement: View {
+    var body: some View {
+        GeometryReader { geometry in
+            Color.clear.preference(key: DashboardChromeHeightKey.self, value: geometry.size.height)
+        }
+    }
 }
