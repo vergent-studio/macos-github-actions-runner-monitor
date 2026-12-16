@@ -25,8 +25,14 @@ Interactive desktop automation was unavailable because its app-selection call hu
 
 The repository download endpoint returned no runner packages during validation; the organization offered the matching macOS package. Live validation therefore installs at the organization and migrates the configured installation to the repository.
 
-Live runs found canonical path-alias handling and asynchronous LaunchAgent unload gaps. Focused regression tests reproduce those conditions before their fixes. Unknown service state, replacement identities, and new activity retain resources and stop the operation.
+Live runs found canonical path-alias handling and asynchronous LaunchAgent unload gaps. Native evidence showed that an exiting process can temporarily lose its process-start timestamp while its PID and service configuration still match. The bounded unload wait tolerates that missing metadata only while waiting for authoritative service absence; changed known identities still stop the operation. Focused regression tests reproduce those conditions before their fixes. Unknown service state, replacement identities, and new activity retain resources and stop the operation.
 
 No workflows were added or dispatched. Busy-job arrival, idle deferral, cancellation, stale plans, expired credentials, permission denial, partial recovery, and concurrent operations are covered by controlled automated checks. Group and standard-label mismatches are covered by deterministic registration postcondition checks; live validation uses custom labels and the existing default group.
 
-Final live outcome and complete-suite results will be recorded after the final run.
+## Results
+
+The final deterministic run passed all 139 enabled tests (the opt-in live acceptance test was skipped). After the native unload adjustment, all 36 affected registration, relocation, and removal tests passed, and Xcode build-for-testing succeeded on the isolated publication branch.
+
+A complete disposable production sequence succeeded through organization installation, fresh listener readiness, custom-label update, name/work-directory editing, organization-to-repository migration, relocation with fresh readiness, and removal of registration, LaunchAgent, installation, and work files. Remote inventories and local service/file checks verified cleanup. The first complete sequence exposed a test-only directory-URL representation comparison; the harness now compares canonical path strings. The corrected opt-in acceptance rerun passed in 152.696 seconds, including every stage and cleanup assertion.
+
+The production and UX review findings were addressed with regression coverage or native layout checks. Remaining validation limits are interactive keyboard traversal/window focus and live busy-workflow execution, as described above.
